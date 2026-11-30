@@ -2129,7 +2129,8 @@ export abstract class Chain<F extends ChainFamily = ChainFamily> {
         'feeValueJuels' in opts.input.message || // v1.6
         'strict' in opts.input.message) // <=v1.5 with all required fields (API /messages lack some)
     ) {
-      opts_ = opts
+      // a copy: the gasLimit estimated below goes in the returned opts only, not the caller's
+      opts_ = { ...opts }
     } else if (!this.apiClient) {
       throw new CCIPApiClientNotAvailableError()
     } else if (
@@ -2208,6 +2209,20 @@ export abstract class Chain<F extends ChainFamily = ChainFamily> {
         })
         this.logger.debug('Estimated receiver execution:', estimated)
         if (
+          this.network.family === ChainFamily.Solana &&
+          'ccipReceiveGasLimit' in message &&
+          estimated > message.ccipReceiveGasLimit
+        ) {
+          // a 2.0 message to Solana signs its receiver budget, and the OffRamp has no override for
+          // it: `execute` ignores `gasLimit`, so report the shortfall instead of setting one
+          this.logger.warn(
+            'Estimated receiver computeUnits =',
+            estimated,
+            '> signed ccipReceiveGasLimit =',
+            message.ccipReceiveGasLimit,
+            "; a CCIP 2.0 message to Solana can't override its signed receiver budget",
+          )
+        } else if (
           ('gasLimit' in message && estimated > message.gasLimit) ||
           ('ccipReceiveGasLimit' in message && estimated > message.ccipReceiveGasLimit)
         ) {
