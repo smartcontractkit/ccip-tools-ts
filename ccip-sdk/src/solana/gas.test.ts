@@ -18,7 +18,9 @@ import {
 import { concat, getBytes, hexlify, randomBytes, toBeArray, zeroPadValue } from 'ethers'
 
 import '../index.ts' // registers the chain families
+import type { Chain } from '../chain.ts'
 import { CCIPSolanaReceiverRegistryInvalidError } from '../errors/index.ts'
+import { estimateReceiveExecution } from '../gas.ts'
 import { networkInfo } from '../networks.ts'
 import { CCIPVersion } from '../types.ts'
 import { parseTypeAndVersion } from '../utils.ts'
@@ -516,8 +518,8 @@ describe('SolanaChain.estimateReceiveExecution, one Router serving 1.6 and 2.0 O
     })
     // the receiver's accounts, past the 3 fixed ones (authority, OffRamp, allowed-OffRamp PDA)
     const callback = () => {
-      const { data, accounts } = receiveIx()
-      return { data, remainingAccounts: accounts.slice(3) }
+      const { programId, data, accounts } = receiveIx()
+      return { programId, data, remainingAccounts: accounts.slice(3) }
     }
     return { solana, registryReads, callback }
   }
@@ -604,5 +606,116 @@ describe('SolanaChain.estimateReceiveExecution, one Router serving 1.6 and 2.0 O
       { pubkey: writable, isWritable: true },
       { pubkey: readonly, isWritable: false },
     ])
+  })
+
+  describe('through the exported estimateReceiveExecution (the CLI send and manual-exec path)', () => {
+    const onRamp = '0x00000000000000000000000000000000000000c0'
+    const sourceToken = '0x00000000000000000000000000000000000000b1'
+    const sourcePool = '0x00000000000000000000000000000000000000b0'
+    const source = {
+      network: networkInfo('ethereum-testnet-sepolia'),
+      logger: quiet,
+      getTokenInfo: async () => ({ symbol: 'TKN', decimals: 9 }),
+      getTokenAdminRegistryFor: async () => '0x00000000000000000000000000000000000000d0',
+      getRegistryTokenConfig: async () => ({ tokenPool: sourcePool }),
+      getTokenPoolRemotes: async () => ({
+        [networkInfo('solana-devnet').name]: { remoteToken: mint },
+      }),
+    } as unknown as Chain
+    const setupDest = () => {
+      const ctx = setup()
+      const checked = mock.fn(async (_opts: unknown) => {})
+      Object.assign(ctx.solana, { checkExecute: checked })
+      return { ...ctx, checked }
+    }
+    // as `manual-exec` passes it: the decoded 2.0 message, with its token receiver signed in its
+    // token transfer
+    const sentMessage = {
+      messageId,
+      receiver,
+      sender: evmSender,
+      data: '0x1234',
+      onRampAddress: onRamp,
+      offRampAddress: offRamp20,
+      destBlob: encodeSVMExecutorArgsV1({
+        useAta: SVMTokenReceiverUsage.DeriveAtaDontCreate,
+        ...receiverAccounts,
+      }),
+      tokenAmounts: [
+        {
+          amount: 7n,
+          sourcePoolAddress: sourcePool,
+          sourceTokenAddress: sourceToken,
+          destTokenAddress: mint,
+          tokenReceiver,
+          extraData: '0x',
+        },
+      ],
+    }
+
+    it('after send, keeps the signed token receiver of a 2.0 message with tokens + data', async () => {
+      const { solana, registryReads, callback, checked } = setupDest()
+      await estimateReceiveExecution({
+        source,
+        dest: solana,
+        routerOrRamp: offRamp20,
+        message: sentMessage,
+      })
+      assert.equal(checked.mock.calls.length, 1)
+      assert.equal(registryReads.mock.calls.length, 1)
+      const { data, remainingAccounts } = callback()
+      assert.equal(data, v2Callback(SVMTokenReceiverUsage.DeriveAtaDontCreate))
+      assert.deepEqual(remainingAccounts, [
+        { pubkey: writable, isWritable: true },
+        { pubkey: readonly, isWritable: false },
+      ])
+    })
+
+    it('after send, keeps the receiver of a 2.0 message with tokens and no data', async () => {
+      const { solana, callback } = setupDest()
+      await estimateReceiveExecution({
+        source,
+        dest: solana,
+        routerOrRamp: offRamp20,
+        message: { ...sentMessage, data: '0x' },
+      })
+      // the callback still goes to the message's receiver, not the default address (no callback),
+      // and delivers the tokens to the signed token receiver
+      const { programId, data } = callback()
+      assert.equal(programId, receiver)
+      assert.ok(
+        data.endsWith(
+          hexlify(
+            concat([
+              new PublicKey(tokenReceiver).toBytes(),
+              new Uint8Array([SVMTokenReceiverUsage.DeriveAtaDontCreate]),
+            ]),
+          ).slice(2),
+        ),
+      )
+    })
+
+    it('before send, keeps the token receiver of a 2.0 message with tokens + data', async () => {
+      const { solana, registryReads, callback } = setupDest()
+      await estimateReceiveExecution({
+        source,
+        dest: solana,
+        routerOrRamp: onRamp,
+        // as `send` passes it: extraArgs fields flat in the message, source tokenAmounts
+        message: {
+          ...preSendMessage,
+          tokenAmounts: [{ token: sourceToken, amount: 7n }],
+          onRampAddress: onRamp,
+          offRampAddress: offRamp20,
+        },
+      })
+      assert.equal(registryReads.mock.calls.length, 1)
+      const { data, remainingAccounts } = callback()
+      assert.equal(data, v2Callback(SVMTokenReceiverUsage.UseAsIs))
+      assert.deepEqual(remainingAccounts, [
+        { pubkey: writable, isWritable: true },
+        { pubkey: readonly, isWritable: false },
+      ])
+    })
   })
 })

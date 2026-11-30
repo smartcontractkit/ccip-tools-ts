@@ -2209,6 +2209,20 @@ export abstract class Chain<F extends ChainFamily = ChainFamily> {
         })
         this.logger.debug('Estimated receiver execution:', estimated)
         if (
+          this.network.family === ChainFamily.Solana &&
+          'ccipReceiveGasLimit' in message &&
+          estimated > message.ccipReceiveGasLimit
+        ) {
+          // a 2.0 message to Solana signs its receiver budget, and the OffRamp has no override for
+          // it: `execute` ignores `gasLimit`, so report the shortfall instead of setting one
+          this.logger.warn(
+            'Estimated receiver computeUnits =',
+            estimated,
+            '> signed ccipReceiveGasLimit =',
+            message.ccipReceiveGasLimit,
+            "; a CCIP 2.0 message to Solana can't override its signed receiver budget",
+          )
+        } else if (
           ('gasLimit' in message && estimated > message.gasLimit) ||
           ('ccipReceiveGasLimit' in message && estimated > message.ccipReceiveGasLimit)
         ) {

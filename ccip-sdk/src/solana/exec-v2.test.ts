@@ -786,6 +786,29 @@ describe('SolanaChain CCIP 2.0 execution', () => {
     assert.deepEqual(await limitsSent({ gasLimit: 5_000, txGasLimit: 900_000 }), [[900_000]])
   })
 
+  it('warns, and sets no gasLimit, when the receiver estimate exceeds the signed budget', async () => {
+    const warn = mock.fn()
+    const solana = new SolanaChain(fakeOfframp(offRamp).connection, networkInfo('solana-devnet'), {
+      apiClient: null,
+      logger: { ...silent, warn } as unknown as Console,
+    })
+    const estimate = mock.fn(async () => 50_000)
+    Object.assign(solana, { estimateReceiveExecution: estimate })
+    const resolved = await (
+      solana as unknown as {
+        resolveExecuteOpts: (opts: object) => Promise<{ gasLimit?: number }>
+      }
+    ).resolveExecuteOpts({
+      offRamp: offRamp.toBase58(),
+      input: { encodedMessage, verifications: [] },
+    })
+    assert.equal(estimate.mock.calls.length, 1)
+    // the signed ccipReceiveGasLimit (0) can't be overridden on Solana, so none is set
+    assert.equal(resolved.gasLimit, undefined)
+    assert.equal(warn.mock.calls.length, 1)
+    assert.match(String(warn.mock.calls[0]!.arguments.at(-1)), /can't override/)
+  })
+
   it('only buffers CCIP 2.0 execution inputs ahead of execution', async () => {
     const { connection } = fakeOfframp(offRamp)
     await assert.rejects(

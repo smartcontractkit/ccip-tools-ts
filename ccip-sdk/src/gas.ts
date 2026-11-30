@@ -23,6 +23,7 @@ import {
   CCIPVersion,
 } from './types.ts'
 import {
+  getAddressBytes,
   getDataBytes,
   getSourceDecimalsFromExtraData,
   resolveTokenDecimals,
@@ -83,6 +84,16 @@ export type EstimateMessageInput = Simplify<
       offchainTokenData?: readonly OffchainTokenData[]
     }
 >
+
+/** An address-ish value is set when it's non-empty and not all zeros (the OnRamp's rule). */
+function isNonZeroAddress(value: string | undefined): value is string {
+  if (!value) return false
+  try {
+    return getAddressBytes(value).some((b) => b !== 0)
+  } catch {
+    return true // not an encoding we can decode: let the dest family validate it
+  }
+}
 
 /**
  * OffRamp of the OnRamp's default lane, for a message not sent yet (no message shape to give the
@@ -411,11 +422,27 @@ export async function estimateReceiveExecution({
     }),
   )
   const destTokenAmounts = resolvedTokenAmounts.map(({ dest }) => dest)
+  // the token receiver: the caller's (pre-send extraArgs, or a 1.6 message's), else the one a 2.0
+  // message signs in its token transfers, which the dest-denominated tokenAmounts above drop.
+  // `buildMessageForDest` reads it from `extraArgs` only; without it, a family with a separate
+  // token receiver (Solana, Sui) rejects tokens + data, or moves `receiver` to `tokenReceiver`
+  const tokenReceiver = [
+    message.tokenReceiver,
+    ...(message.tokenAmounts ?? []).map((ta) => ('tokenReceiver' in ta ? ta.tokenReceiver : '')),
+  ].find(isNonZeroAddress)
   // one resolution pass, two payloads: the check consumes the source-pool-reported shape
   // (source-denominated post-fee amount + pool destPoolData, or the emitted fields verbatim),
   // while the gas estimate keeps the dest-denominated tokenAmounts `buildMessageForDest` shaped
   const baseMessage = {
-    ...buildMessageForDest({ ...message, tokenAmounts: destTokenAmounts }, dest.network.family),
+    ...buildMessageForDest(
+      {
+        ...message,
+        tokenAmounts: destTokenAmounts,
+        ...(tokenReceiver && { extraArgs: { tokenReceiver } }),
+      },
+      dest.network.family,
+    ),
+    ...(tokenReceiver && { tokenReceiver }),
     messageId: message.messageId ?? hexlify(randomBytes(32)),
     sourceChainSelector: source.network.chainSelector,
   }
