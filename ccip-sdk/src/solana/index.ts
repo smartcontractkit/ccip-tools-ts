@@ -1925,6 +1925,8 @@ export class SolanaChain extends Chain<typeof ChainFamily.Solana> {
           accountIsWritableBitmap:
             'accountIsWritableBitmap' in message ? message.accountIsWritableBitmap : undefined,
           destBlob: 'destBlob' in message ? message.destBlob : undefined,
+          ccipReceiveGasLimit:
+            'ccipReceiveGasLimit' in message ? message.ccipReceiveGasLimit : undefined,
         },
       }
     } else {
@@ -1951,6 +1953,13 @@ export class SolanaChain extends Chain<typeof ChainFamily.Solana> {
     if (!new PublicKey(message.receiver).equals(PublicKey.default)) {
       const [, offRampVersion] = await this.typeAndVersion(opts_.offRamp)
       if (offRampVersion >= CCIPVersion.V2_0) {
+        // a 2.0 OffRamp delivers a message with neither data nor a receiver budget as a token-only
+        // transfer, and calls no receiver (`is_offramp_token_only_transfer`); e.g. tokens to a
+        // wallet. The budget is the signed `ccipReceiveGasLimit` once sent, else the one requested
+        const receiveGasLimit = (['ccipReceiveGasLimit', 'computeUnits', 'gasLimit'] as const)
+          .map((k) => (message as Partial<Record<typeof k, bigint | number>>)[k])
+          .find((v) => v != null)
+        if (!getDataBytes(message.data ?? '0x').length && !receiveGasLimit) return 0
         receiverVersion = await getReceiverVersion(this.connection, router, message.receiver)
         // a 2.0 message carries the sender as the source OnRamp encoded it, which the OffRamp
         // hands to the receiver: 32 bytes for a shorter address (`abi.encode(address)` from EVM)

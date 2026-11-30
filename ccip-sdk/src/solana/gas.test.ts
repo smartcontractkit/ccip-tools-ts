@@ -521,7 +521,10 @@ describe('SolanaChain.estimateReceiveExecution, one Router serving 1.6 and 2.0 O
       const { programId, data, accounts } = receiveIx()
       return { programId, data, remainingAccounts: accounts.slice(3) }
     }
-    return { solana, registryReads, callback }
+    // the receiver callbacks simulated
+    const simulations = () =>
+      (connection.simulateTransaction as unknown as ReturnType<typeof mock.fn>).mock.calls.length
+    return { solana, registryReads, callback, simulations }
   }
 
   // as `send` passes it: extraArgs fields flat in the message
@@ -637,6 +640,7 @@ describe('SolanaChain.estimateReceiveExecution, one Router serving 1.6 and 2.0 O
       data: '0x1234',
       onRampAddress: onRamp,
       offRampAddress: offRamp20,
+      ccipReceiveGasLimit: 200_000,
       destBlob: encodeSVMExecutorArgsV1({
         useAta: SVMTokenReceiverUsage.DeriveAtaDontCreate,
         ...receiverAccounts,
@@ -671,7 +675,7 @@ describe('SolanaChain.estimateReceiveExecution, one Router serving 1.6 and 2.0 O
       ])
     })
 
-    it('after send, keeps the receiver of a 2.0 message with tokens and no data', async () => {
+    it('after send, keeps the receiver of a 2.0 message with tokens, no data and a receiver budget', async () => {
       const { solana, callback } = setupDest()
       await estimateReceiveExecution({
         source,
@@ -693,6 +697,51 @@ describe('SolanaChain.estimateReceiveExecution, one Router serving 1.6 and 2.0 O
           ).slice(2),
         ),
       )
+    })
+
+    it('simulates no callback for a token-only 2.0 message: no data and no receiver budget', async () => {
+      // e.g. tokens to a wallet: the 2.0 OffRamp calls no receiver, so neither does the estimate
+      const sent = setupDest()
+      assert.equal(
+        await estimateReceiveExecution({
+          source,
+          dest: sent.solana,
+          routerOrRamp: offRamp20,
+          message: { ...sentMessage, data: '0x', ccipReceiveGasLimit: 0 },
+        }),
+        0,
+      )
+      assert.equal(sent.simulations(), 0)
+      assert.equal(sent.registryReads.mock.calls.length, 0)
+
+      // before send: no data, and no receiver budget requested
+      const preSend = setupDest()
+      assert.equal(
+        await estimateReceiveExecution({
+          source,
+          dest: preSend.solana,
+          routerOrRamp: onRamp,
+          message: {
+            ...preSendMessage,
+            data: '0x',
+            tokenAmounts: [{ token: sourceToken, amount: 7n }],
+            onRampAddress: onRamp,
+            offRampAddress: offRamp20,
+          },
+        }),
+        0,
+      )
+      assert.equal(preSend.simulations(), 0)
+
+      // the rule is the 2.0 OffRamp's: the estimate through a 1.6 OffRamp is left as it was
+      const legacy = setupDest()
+      await estimateReceiveExecution({
+        source,
+        dest: legacy.solana,
+        routerOrRamp: offRamp16,
+        message: { ...sentMessage, data: '0x', ccipReceiveGasLimit: 0, offRampAddress: offRamp16 },
+      })
+      assert.equal(legacy.simulations(), 1)
     })
 
     it('before send, keeps the token receiver of a 2.0 message with tokens + data', async () => {

@@ -39,7 +39,13 @@ export type EstimateMessageInput = Simplify<
     Partial<
       Pick<
         CCIPMessage_V2_0,
-        'messageId' | 'sender' | 'onRampAddress' | 'offRampAddress' | 'finality' | 'destBlob'
+        | 'messageId'
+        | 'sender'
+        | 'onRampAddress'
+        | 'offRampAddress'
+        | 'finality'
+        | 'destBlob'
+        | 'ccipReceiveGasLimit'
       >
     > &
     Partial<
