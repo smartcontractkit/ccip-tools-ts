@@ -217,6 +217,9 @@ async function manualExec(
   }
 
   const dest = await getChain(request.lane.destChainSelector)
+  // `--no-estimate-gas-limit` is preprocessed to `-100`: skip estimation, like `send`
+  if (!argv.onlyEstimate && argv.estimateGasLimit != null && argv.estimateGasLimit <= -100)
+    argv.estimateGasLimit = undefined
   // `--estimate-gas-limit` requires source
   if (argv.estimateGasLimit != null && !source)
     source = await getChain(request.lane.sourceChainSelector)
