@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.18.1] - 2026-12-01
+
 - Canton SDK: a send no longer picks locked holdings, or holdings owned by another party, as token or fee inputs when it selects them itself. The active party can see holdings it does not own (for example as the instrument admin), and a locked or foreign holding was counted as spendable, so a transfer could include it and the EDS pool-send call failed with a 500. Pass `tokenTransferHoldingCids` / `feeTokenHoldingCids` to choose holdings explicitly.
 - SDK, CLI: support Aptos CCIP 2.0 lanes, next to 1.6
 - Solana: CCIP 2.0 sends and fee quotes use only the lookup tables the router's account resolution returns, which include its fixed `ccip_send` table. The SDK also added a table hardcoded per router address, but a router keeps its program ID across clusters, so on Solana mainnet it added prod testnet's devnet table (`43j7AW…`), and every 2.0 send or quote failed with `CCIPSolanaLookupTableNotFoundError`.

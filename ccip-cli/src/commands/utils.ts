@@ -576,6 +576,7 @@ export async function prettyVerifications(
  */
 function wrapText(text: string, maxWidth: number, threshold: number = 0.1): string[] {
   const lines: string[] = []
+  const thresholdDistance = Math.floor(maxWidth * threshold)
 
   // First split by existing line breaks
   const existingLines = text.split('\n')
@@ -589,30 +590,28 @@ function wrapText(text: string, maxWidth: number, threshold: number = 0.1): stri
 
       if (testLine.length <= maxWidth) {
         currentLine = testLine
-      } else {
-        if (currentLine) {
-          lines.push(currentLine)
-          currentLine = word
-        } else {
-          // Word is longer than maxWidth, break it
-          const thresholdDistance = Math.floor(maxWidth * threshold)
-          let remaining = word
-
-          while (remaining.length > maxWidth) {
-            let breakPoint = maxWidth
-            // Look for a good break point within threshold distance
-            for (let i = maxWidth - thresholdDistance; i < maxWidth; i++) {
-              if (remaining[i] === '-' || remaining[i] === '_') {
-                breakPoint = i + 1
-                break
-              }
-            }
-            lines.push(remaining.substring(0, breakPoint))
-            remaining = remaining.substring(breakPoint)
-          }
-          currentLine = remaining
-        }
+        continue
       }
+
+      if (currentLine) {
+        lines.push(currentLine)
+      }
+
+      // Break an overlong word into pieces, even after flushing a prefix line. Look for a good
+      // break point within the threshold distance.
+      let remaining = word
+      while (remaining.length > maxWidth) {
+        let breakPoint = maxWidth
+        for (let i = maxWidth - thresholdDistance; i < maxWidth; i++) {
+          if (remaining[i] === '-' || remaining[i] === '_') {
+            breakPoint = i + 1
+            break
+          }
+        }
+        lines.push(remaining.substring(0, breakPoint))
+        remaining = remaining.substring(breakPoint)
+      }
+      currentLine = remaining
     }
 
     if (currentLine) {

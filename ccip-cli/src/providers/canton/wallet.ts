@@ -1,9 +1,9 @@
 import { createHash, createPrivateKey, createPublicKey, sign } from 'node:crypto'
 
-import type { TransactionSigner } from '@chainlink/ccip-sdk/src/canton/provider.ts'
 import {
   type Logger,
   type SinglePartySignatures,
+  type TransactionSigner,
   CCIPArgumentInvalidError,
   CCIPInteractiveRequiredError,
 } from '@chainlink/ccip-sdk/src/index.ts'

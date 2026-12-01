@@ -63,13 +63,18 @@
     },
     {
       "files": ["ccip-cli/src/**/*.ts"],
+      "excludeFiles": ["**/*.test.ts", "**/__tests__/**", "**/__mocks__/**"],
       "rules": {
         "eslint/no-restricted-imports": [
           "error",
           {
             "patterns": [
               {
-                "regex": "^(?!@chainlink/ccip-sdk/src/index\\.ts$).*\\/ccip-sdk\\b",
+                "group": [
+                  "@chainlink/ccip-sdk",
+                  "@chainlink/ccip-sdk/**",
+                  "!@chainlink/ccip-sdk/src/index.ts"
+                ],
                 "message": "Import from @chainlink/ccip-sdk/src/index.ts instead of other modules."
               }
             ]
