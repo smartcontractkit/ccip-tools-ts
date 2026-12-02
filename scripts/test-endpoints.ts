@@ -42,6 +42,7 @@ export const RPC_ENV = {
   ARBITRUM_MAINNET: 'RPC_ARBITRUM_MAINNET',
   MONAD_MAINNET: 'RPC_MONAD_MAINNET',
   GNOSIS_MAINNET: 'RPC_GNOSIS_MAINNET',
+  BSC_MAINNET: 'RPC_BSC_MAINNET',
   ROBINHOOD_TESTNET: 'RPC_ROBINHOOD_TESTNET',
 } as const
 
@@ -140,6 +141,9 @@ export const DEFAULT_RPC_ENDPOINTS: Record<RpcEnvName, string> = {
     // RPC_OPTIMISM_SEPOLIA on local filter blocking).
     'https://gateway.tenderly.co/public/monad,https://rpc.monad.xyz',
   RPC_GNOSIS_MAINNET: 'https://rpc.gnosischain.com',
+  // The only keyless BSC endpoint found (2026-12) that serves eth_call at old blocks, which the
+  // ccvData replay needs; bnbchain dataseed, drpc and 1rpc prune that state.
+  RPC_BSC_MAINNET: 'https://bsc-mainnet.public.blastapi.io',
   RPC_ROBINHOOD_TESTNET: 'https://rpc.testnet.chain.robinhood.com',
 }
 

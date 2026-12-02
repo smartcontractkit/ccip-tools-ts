@@ -183,6 +183,7 @@ Suites that would otherwise bind a single endpoint race their candidates with a 
 | `RPC_BSC_TESTNET`                                                                                                                         | BNB Smart Chain testnet |
 | `RPC_APTOS_TESTNET` / `RPC_SOLANA_DEVNET` / `RPC_SUI_TESTNET` / `RPC_TON_TESTNET` / `RPC_HEDERA_TESTNET` / `RPC_ROBINHOOD_TESTNET`        | Non-EVM testnets        |
 | `RPC_ETHEREUM_MAINNET` / `RPC_BASE_MAINNET` / `RPC_POLYGON_MAINNET` / `RPC_GNOSIS_MAINNET` / `RPC_MONAD_MAINNET` / `RPC_ARBITRUM_MAINNET` | Mainnets                |
+| `RPC_BSC_MAINNET`                                                                                                                         | BNB Smart Chain mainnet |
 
 In CI these are wired to GitHub secrets of the same names (see the `Run tests with coverage` step in `.github/workflows/ci.yml`). Unset secrets fall back to the public defaults — set one when a keyed or faster endpoint is wanted: CI runners share an egress IP whose keyless per-IP budgets (toncenter, BlockVision) are exhausted quickly, and the suites’ retry ladders turn that throttling into wall time.
 
