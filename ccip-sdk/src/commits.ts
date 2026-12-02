@@ -83,6 +83,13 @@ export type FetchVerificationsOpts = {
    * collected like any other source's, and failures are reported in the thrown error's context.
    */
   fallback?: (missingCCVs: readonly string[]) => Promise<readonly VerifierResult[]>
+  /**
+   * Validates, or rebuilds, the distinct fetched blobs of one destination CCV. Return the result to
+   * use, or undefined to wait for more sources. Called on each new blob until a result is returned,
+   * so partial attestations can be merged. `known` results skip it.
+   * @internal
+   */
+  validate?: (results: readonly VerifierResult[]) => Promise<VerifierResult | undefined>
   /** Transport for `verifiers` (default: {@link grpcWebTransport}). */
   verifierTransport?: VerifierTransport
   /**
@@ -160,6 +167,7 @@ export async function fetchVerifications(
     fetch: fetchFn,
     timeoutMs = 30_000,
     policy,
+    validate,
     known = [],
     verifiers = [],
     fallback,
@@ -193,7 +201,7 @@ export async function fetchVerifications(
 
   // One result per destination CCV, the first source to supply it wins. Keys are canonical in the
   // destination family, and case-folded when hex, so sources and policy match whatever encoding
-  // each one uses.
+  // each one uses. With `validate`, a CCV's distinct blobs are kept until they validate together.
   const key = (address: string) => {
     try {
       address = getAddress(address)
@@ -203,12 +211,23 @@ export async function fetchVerifications(
     return address.startsWith('0x') ? address.toLowerCase() : address
   }
   const collected = new Map<string, VerifierResult>()
-  const collect = (results: readonly VerifierResult[]) => {
-    for (const result of results) {
-      const k = key(result.destAddress)
-      if (!collected.has(k)) collected.set(k, result)
-    }
-  }
+  const blobs = new Map<string, VerifierResult[]>()
+  const collect = (results: readonly VerifierResult[], trusted = !validate) =>
+    Promise.all(
+      results.map(async (result) => {
+        const k = key(result.destAddress)
+        if (collected.has(k)) return
+        if (trusted) {
+          collected.set(k, result)
+          return
+        }
+        const seen = blobs.get(k) ?? []
+        if (seen.some(({ ccvData }) => hexlify(ccvData) === hexlify(result.ccvData))) return
+        blobs.set(k, [...seen, result])
+        const validated = await validate!(blobs.get(k)!)
+        if (validated && !collected.has(k)) collected.set(k, validated)
+      }),
+    )
   const missingRequired = () => policy?.requiredCCVs.filter((c) => !collected.has(key(c))) ?? []
   const optionalCovered = () =>
     policy?.optionalCCVs.filter((c) => collected.has(key(c))).length ?? 0
@@ -220,7 +239,7 @@ export async function fetchVerifications(
   // resolve every CCV the OffRamp enforces (e.g. Solana's token pool CCVs)
   const selected = () => [...collected.values()]
 
-  collect(known)
+  await collect(known, true)
   // Polling loop: retry on CCIPMessageNotVerifiedYetError only when watch is supplied.
   let lastErr
   do {
@@ -235,7 +254,7 @@ export async function fetchVerifications(
             : []),
           ...indexerUrls.map((url) => () => fetchIndexer(url)),
         ].map(async (source) => {
-          collect(await source())
+          await collect(await source())
           // a partial answer is kept, but doesn't settle the race
           if (policy && !covered()) throw new CCIPMessageNotVerifiedYetError(messageId)
         }),
@@ -251,7 +270,7 @@ export async function fetchVerifications(
       if (covered()) break
       const link = linkAbortSignals([watch, AbortSignal.timeout(timeoutMs)])
       try {
-        collect(
+        await collect(
           await readVerifier(url, messageId, {
             transport: verifierTransport,
             getAddress,
@@ -273,7 +292,7 @@ export async function fetchVerifications(
     const stillMissing = missingRequired()
     if (policy && fallback && stillMissing.length) {
       try {
-        collect(await fallback(stillMissing))
+        await collect(await fallback(stillMissing))
       } catch (err) {
         fallbackError = err instanceof Error ? err.message : String(err)
       }

@@ -4,7 +4,11 @@ import type { PickDeep } from 'type-fest'
 import { type LaneLatencyResponse, CCIPAPIClient } from './api/index.ts'
 import type { UnsignedAptosTx } from './aptos/types.ts'
 import type { CantonRpcProvider, UnsignedCantonTx } from './canton/types.ts'
-import { fetchVerifications, getOnchainCommitReport } from './commits.ts'
+import {
+  type FetchVerificationsOpts,
+  fetchVerifications,
+  getOnchainCommitReport,
+} from './commits.ts'
 import {
   CCIPApiClientNotAvailableError,
   CCIPArgumentInvalidError,
@@ -2365,6 +2369,7 @@ export abstract class Chain<F extends ChainFamily = ChainFamily> {
    * @param messageId - The message id
    * @param policy - This destination's CCV policy for the message
    * @param opts - The `getVerifications` options
+   * @param validate - Optional per-CCV validation/rebuild callback, rerun as sources arrive
    * @returns The results covering `policy`
    * @throws {@link CCIPMessageNotVerifiedYetError} if the sources can't cover `policy`
    */
@@ -2372,10 +2377,12 @@ export abstract class Chain<F extends ChainFamily = ChainFamily> {
     messageId: string,
     policy: VerificationPolicy,
     opts: Parameters<Chain['getVerifications']>[0],
+    validate?: FetchVerificationsOpts['validate'],
   ): Promise<VerifierResult[]> {
     const getAddress = (address: BytesLike) => (this.constructor as ChainStatic).getAddress(address)
     return fetchVerifications(messageId, {
       policy,
+      validate,
       known: Object.entries(opts.ccvData ?? {}).map(([ccv, data]) => ({
         ccvData: hexlify(getDataBytes(data)),
         destAddress: getAddress(ccv),
