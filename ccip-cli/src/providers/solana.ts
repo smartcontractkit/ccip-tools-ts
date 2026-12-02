@@ -8,7 +8,6 @@ import {
 } from '@chainlink/ccip-sdk/src/index.ts'
 import { Wallet as AnchorWallet } from '@coral-xyz/anchor'
 import SolanaLedger from '@ledgerhq/hw-app-solana/lib/Solana'
-import HIDTransport from '@ledgerhq/hw-transport-node-hid/lib/TransportNodeHid'
 import {
   type Message,
   type MessageV0,
@@ -20,6 +19,8 @@ import {
 } from '@solana/web3.js'
 import bs58 from 'bs58'
 import { getBytes, hexlify } from 'ethers'
+
+import { openLedgerApp } from './ledger.ts'
 
 /** Ledger hardware wallet signer for Solana. */
 export class LedgerSolanaWallet {
@@ -58,14 +59,14 @@ export class LedgerSolanaWallet {
    */
   static async create(path: string, logger: Logger = console) {
     try {
-      const transport = await HIDTransport.default.create()
+      const transport = await openLedgerApp('Solana', logger)
       const solana = new SolanaLedger.default(transport)
       const { address } = await solana.getAddress(path, false)
       const pubkey = new PublicKey(address)
       logger.info('Ledger connected:', pubkey.toBase58(), `, derivationPath:`, path)
       return new LedgerSolanaWallet(solana, pubkey, path, logger)
     } catch (e) {
-      logger.error('Ledger: Could not access ledger. Is it unlocked and Solana app open?')
+      logger.error('Ledger: could not read the Solana address')
       throw e
     }
   }

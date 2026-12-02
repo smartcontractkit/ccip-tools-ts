@@ -7,7 +7,6 @@ import {
   CCIPNotImplementedError,
   bytesToBuffer,
 } from '@chainlink/ccip-sdk/src/index.ts'
-import HIDTransport from '@ledgerhq/hw-transport-node-hid/lib/TransportNodeHid'
 import {
   type PublicKey,
   type SignatureScheme,
@@ -19,7 +18,9 @@ import {
 import { Ed25519Keypair, Ed25519PublicKey } from '@mysten/sui/keypairs/ed25519'
 import { toBase64 } from '@mysten/sui/utils'
 
-type LedgerTransport = Awaited<ReturnType<typeof HIDTransport.default.create>>
+import { openLedgerApp } from './ledger.ts'
+
+type LedgerTransport = Awaited<ReturnType<typeof openLedgerApp>>
 
 /** Default BIP44 derivation path for Sui (coin type 784), used when only an index is given. */
 const SUI_LEDGER_DEFAULT_PATH = "m/44'/784'/0'/0'/0'"
@@ -200,7 +201,7 @@ export class SuiLedgerSigner extends Signer {
    * @returns A new SuiLedgerSigner instance.
    */
   static async create(derivationPath: string, logger: Logger = console) {
-    const transport = await HIDTransport.default.create()
+    const transport = await openLedgerApp('Sui', logger)
     const ledger = new SuiLedgerClient(transport)
     // Retrieves the public key from the device; the device does not need to sign here.
     const publicKey = await ledger.getPublicKey(derivationPath)
