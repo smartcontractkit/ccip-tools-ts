@@ -13,7 +13,7 @@ import {
 import type { CCIPMessage_V2_0 } from './evm/messages.ts'
 import { discoverOffRamp } from './execution.ts'
 import type { FinalityRequested } from './extra-args.ts'
-import { networkInfo } from './networks.ts'
+import { ChainFamily, networkInfo } from './networks.ts'
 import { buildMessageForDest } from './requests.ts'
 import type { CCIPMessage_V1_6_Solana } from './solana/types.ts'
 import {
@@ -51,6 +51,12 @@ export type EstimateMessageInput = Simplify<
     Partial<
       Pick<CCIPMessage_V1_6_Solana, 'tokenReceiver' | 'accounts' | 'accountIsWritableBitmap'>
     > & {
+      /** Legacy V2 receiver gas limit of a pre-send message (decoded messages carry it top-level). */
+      gasLimit?: number | bigint
+      /** Solana receiver compute units of a pre-send message. */
+      computeUnits?: number | bigint
+      /** Legacy V2 out-of-order execution flag of a pre-send message. */
+      allowOutOfOrderExecution?: boolean
       /**
        * optional tokenAmounts; `amount` with either source `token` (as in MessageInput) or
        * `{ sourceTokenAddress?, sourcePoolAddress, destTokenAddress }` (as in v1.5..v2.0 tokenAmounts)
@@ -436,6 +442,19 @@ export async function estimateReceiveExecution({
     message.tokenReceiver,
     ...(message.tokenAmounts ?? []).map((ta) => ('tokenReceiver' in ta ? ta.tokenReceiver : '')),
   ].find(isNonZeroAddress)
+  // Pre-send estimate inputs carry the extra args flat; buildMessageForDest needs them nested.
+  const gasLimit = message.gasLimit ?? message.ccipReceiveGasLimit
+  const estimateExtraArgs = {
+    ...(gasLimit != null && { gasLimit: BigInt(gasLimit) }),
+    ...(message.computeUnits != null &&
+      dest.network.family === ChainFamily.Solana && {
+        computeUnits: BigInt(message.computeUnits),
+      }),
+    ...(message.allowOutOfOrderExecution != null && {
+      allowOutOfOrderExecution: message.allowOutOfOrderExecution,
+    }),
+    ...(tokenReceiver && { tokenReceiver }),
+  }
   // one resolution pass, two payloads: the check consumes the source-pool-reported shape
   // (source-denominated post-fee amount + pool destPoolData, or the emitted fields verbatim),
   // while the gas estimate keeps the dest-denominated tokenAmounts `buildMessageForDest` shaped
@@ -444,7 +463,7 @@ export async function estimateReceiveExecution({
       {
         ...message,
         tokenAmounts: destTokenAmounts,
-        ...(tokenReceiver && { extraArgs: { tokenReceiver } }),
+        ...(Object.keys(estimateExtraArgs).length && { extraArgs: estimateExtraArgs }),
       },
       dest.network.family,
     ),

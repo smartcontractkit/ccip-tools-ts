@@ -232,4 +232,47 @@ describe('recursiveParseError', () => {
     assert.equal(res[2]![0], 'err[0]')
     assert.equal(res[2]![1], 'msg.sender not minter')
   })
+
+  it('should keep decodable fields when the payload is truncated', () => {
+    // Real OffRamp ExecutionStateChanged.returnData, capped at Internal.MAX_RET_BYTES
+    // (132 bytes): the nested Error(string) loses its string data.
+    const data =
+      '0x9fe2f95a000000000000000000000000a0b86991c6218b36c1d19d4a2e9eb0ce3606eb480000000000000000000000000000000000000000000000000000000000000040000000000000000000000000000000000000000000000000000000000000008408c379a000000000000000000000000000000000000000000000000000000000'
+    const res = Object.fromEntries(recursiveParseError('', data))
+    assert.equal(res.error, 'TokenHandlingError(address target, bytes err)')
+    assert.equal(res.target, '0xA0b86991c6218b36c1d19D4a2e9Eb0cE3606eB48')
+    assert.equal(res['err.error'], 'Error(string)')
+    // only the bytes after the 4-byte selector (named by err.error)
+    assert.equal(res['err.data'], '0x00000000000000000000000000000000000000000000000000000000')
+    assert.equal(res['err.truncated'], '132 bytes declared, 32 available')
+  })
+
+  it('should keep the text prefix of a truncated string', () => {
+    const reason = 'ERC20: transfer amount exceeds balance'
+    const inner = '0x08c379a0' + defaultAbiCoder.encode(['string'], [reason]).slice(2)
+    const full =
+      '0x9fe2f95a' +
+      defaultAbiCoder
+        .encode(['address', 'bytes'], ['0xA0b86991c6218b36c1d19D4a2e9Eb0cE3606eB48', inner])
+        .slice(2)
+    // cut after the first 20 bytes of the reason
+    const res = Object.fromEntries(
+      recursiveParseError('', full.slice(0, 2 + 2 * (4 + 96 + 68 + 20))),
+    )
+    assert.equal(res['err.error'], 'Error(string)')
+    assert.equal(res['err[0]'], reason.slice(0, 20))
+    assert.equal(res['err[0].truncated'], `${reason.length} bytes declared, 20 available`)
+  })
+
+  it('should show only the bytes after the selector when a known error cannot be decoded', () => {
+    const res = Object.fromEntries(recursiveParseError('', '0x9fe2f95a' + 'ab'.repeat(5)))
+    assert.equal(res.error, 'TokenHandlingError(address target, bytes err)')
+    assert.equal(res.data, '0x' + 'ab'.repeat(5))
+  })
+
+  it('should omit data when a known error has only its selector', () => {
+    const res = Object.fromEntries(recursiveParseError('', '0x9fe2f95a'))
+    assert.equal(res.error, 'TokenHandlingError(address target, bytes err)')
+    assert.equal('data' in res, false)
+  })
 })

@@ -169,6 +169,7 @@ jobs:
           RPC_GNOSIS_MAINNET: ${{ secrets.RPC_GNOSIS_MAINNET }}
           RPC_MONAD_MAINNET: ${{ secrets.RPC_MONAD_MAINNET }}
           RPC_ARBITRUM_MAINNET: ${{ secrets.RPC_ARBITRUM_MAINNET }}
+          RPC_BSC_MAINNET: ${{ secrets.RPC_BSC_MAINNET }}
         run: |
           set -o pipefail
           npm test 2>&1 | tee coverage-summary.txt

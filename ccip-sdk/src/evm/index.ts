@@ -163,6 +163,7 @@ import type TokenAdminRegistry_1_5_ABI from './abi/TokenAdminRegistry_1_5.ts'
 import type TokenPool_2_0_ABI from './abi/TokenPool_2_0.ts'
 import type USDCTokenPoolProxy_2_0_ABI from './abi/USDCTokenPoolProxy_2_0.ts'
 import type VersionedVerifierResolver_2_0_ABI from './abi/VersionedVerifierResolver_2_0.ts'
+import { createCCVDataValidator } from './ccv-data.ts'
 import {
   type TokenPoolAndProxyABI,
   SCALED_UI_AMOUNT_INTERFACE_ID,
@@ -3163,6 +3164,12 @@ export class EVMChain extends Chain<typeof ChainFamily.EVM> {
         request.message.messageId,
         verificationPolicy,
         opts,
+        createCCVDataValidator({
+          provider: this.provider,
+          messageId: request.message.messageId,
+          sourceChainSelector: request.lane.sourceChainSelector,
+          logger: this.logger,
+        }),
       )
       return { verificationPolicy, verifications }
     } else if (request.lane.version < CCIPVersion.V1_6) {
