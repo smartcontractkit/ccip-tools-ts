@@ -42,7 +42,7 @@
     "postman-collection": {
       "@faker-js/faker": "file:../../scripts/vendor/faker-postman-stub"
     },
-    "tar": "7.5.23",
+    "tar": "8.0.2",
     "@ledgerhq/hw-app-canton": {
       "protobufjs": "^8.8.1"
     },
@@ -61,6 +61,7 @@
       "js-yaml": "^4.3.2"
     },
     "ws@8": "8.23.0",
+    "websocket-driver": "0.8.2",
     "jayson": "5.0.0",
     "tinypool": "2.2.0",
     "test-exclude": {
