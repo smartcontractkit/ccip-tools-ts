@@ -236,7 +236,11 @@ jobs:
           if-no-files-found: ignore
 
       - name: Smoke test cli
-        run: npx $PWD/ccip-cli --help
+        timeout-minutes: 2
+        # Run the built binary directly. npx adds npm resolution and network work
+        # here, which can wait indefinitely on a runner; the build step above
+        # already produced ccip-cli/dist/index.js.
+        run: node $PWD/ccip-cli/dist/index.js --help
 
   coverage-comment:
     needs: build-and-test
