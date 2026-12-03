@@ -5,6 +5,7 @@
 
 import {
   type ChainStatic,
+  CCIPArgumentInvalidError,
   jsonStringify,
   networkInfo,
   toUIAmount,
@@ -41,10 +42,15 @@ export const builder = (yargs: Argv) =>
       describe: 'Network: chainId or name (e.g., ethereum-mainnet, solana-devnet)',
     })
     .option('holder', {
-      alias: ['H', 'wallet', 'w'],
+      alias: 'H',
+      type: 'string',
+      describe: 'Address to query balance for (default: address of the wallet)',
+    })
+    .option('wallet', {
+      alias: 'w',
       type: 'string',
       describe:
-        'Address to query balance for, or a wallet to read it from: ledger[:index], foundry:<name>, hardhat:<name>, key file, or private key (default: wallet from env vars)',
+        'Wallet to read the address from, without --holder: ledger[:index], foundry:<name>, hardhat:<name>, key file, or private key (default: wallet from env vars)',
     })
     .option('token', {
       alias: 't',
@@ -86,13 +92,17 @@ async function queryTokenBalance(ctx: Ctx, argv: Parameters<typeof handler>[0]) 
   const getChain = fetchChainsFromRpcs(ctx, argv)
   const chain = await getChain(networkName)
 
-  let holder
-  try {
-    holder = argv.holder && (chain.constructor as ChainStatic).getAddress(argv.holder)
-  } catch {
-    // not an address: read the address of the wallet it describes
-  }
-  holder ||= (await loadChainWallet(chain, { ...argv, wallet: argv.holder }, ctx.logger))[0]
+  const [holder] = argv.holder
+    ? [(chain.constructor as ChainStatic).getAddress(argv.holder)]
+    : await loadChainWallet(chain, argv, ctx.logger).catch((err: unknown) => {
+        // loadChainWallet also sets argv.wallet from the env vars: still unset, there is no wallet
+        if (argv.wallet) throw err
+        throw new CCIPArgumentInvalidError(
+          'holder',
+          'give --holder or --wallet, or set a wallet in env vars',
+          { cause: err as Error },
+        )
+      })
 
   const balance = await chain.getBalance({ holder, token: argv.token })
 
