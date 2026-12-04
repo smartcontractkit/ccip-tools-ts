@@ -77,7 +77,7 @@ function laneChain(
     },
     getOnRampForRouter: mock.fn(async () => onRamp),
     typeAndVersion: mock.fn(async () => ['OnRamp', CCIPVersion.V2_0, 'OnRamp 2.0.0', '']),
-    getLaneCCVFinality: mock.fn(async () => ccvFinality),
+    getLaneFinality: mock.fn(async () => ccvFinality),
     getTokenAdminRegistryFor: mock.fn(async () => getAddress(hexlify(randomBytes(20)))),
     getRegistryTokenConfig: mock.fn(async () => ({ tokenPool })),
     getTokenPoolFinality: mock.fn(async () => poolFinality ?? {}),
@@ -151,13 +151,15 @@ describe('getLaneFeatures finality intersection', () => {
   })
 })
 
-describe('EVMChain.getLaneCCVFinality', () => {
+describe('EVMChain.getLaneFinality', () => {
   const onRamp = getAddress(hexlify(randomBytes(20)))
   const resolver = getAddress(hexlify(randomBytes(20)))
   const verifier = getAddress(hexlify(randomBytes(20)))
   const cctpVerifier = getAddress(hexlify(randomBytes(20)))
+  const executor = getAddress(hexlify(randomBytes(20)))
 
   function providerFor(ccvs: string[], finalityByAddress: Record<string, string>) {
+    const defaultExecutor = executor in finalityByAddress ? executor : ZeroAddress
     return {
       call: mock.fn(async (tx: { to: string; data: string }) => {
         const to = getAddress(tx.to)
@@ -169,10 +171,11 @@ describe('EVMChain.getLaneCCVFinality', () => {
           if (to === verifier)
             return defaultAbiCoder.encode(['string'], ['CommitteeVerifier 2.0.0'])
           if (to === cctpVerifier) return defaultAbiCoder.encode(['string'], ['CCTPVerifier 2.0.0'])
+          if (to === executor) return defaultAbiCoder.encode(['string'], ['Executor 2.0.0'])
         }
         if (to === onRamp && sel === DEST_CONFIG_SEL) {
           return interfaces.OnRamp_v2_0.encodeFunctionResult('getDestChainConfig', [
-            [ROUTER, 0n, 20, false, 0, 0, 0, ZeroAddress, [], ccvs, '0x'],
+            [ROUTER, 0n, 20, false, 0, 0, 0, defaultExecutor, [], ccvs, '0x'],
           ])
         }
         if (to === resolver && sel === OUTBOUND_IMPL_SEL) {
@@ -214,12 +217,12 @@ describe('EVMChain.getLaneCCVFinality', () => {
   const read = (chain: EVMChain) =>
     (
       chain as unknown as {
-        getLaneCCVFinality(
+        getLaneFinality(
           onRamp: string,
           destChainSelector: bigint,
         ): Promise<FinalityAllowed | undefined>
       }
-    ).getLaneCCVFinality(onRamp, DEST)
+    ).getLaneFinality(onRamp, DEST)
 
   it('reads a direct CommitteeVerifier config', async () => {
     const chain = chainWith(providerFor([verifier], { [verifier]: '0x00000001' }))
@@ -239,6 +242,16 @@ describe('EVMChain.getLaneCCVFinality', () => {
       }),
     )
     assert.deepEqual(await read(chain), { finalityDepth: 32 })
+  })
+
+  it('includes the default executor in the finality intersection', async () => {
+    const chain = chainWith(
+      providerFor([verifier], {
+        [verifier]: '0x00010001',
+        [executor]: '0x00000000',
+      }),
+    )
+    assert.deepEqual(await read(chain), { finalityDepth: 0 })
   })
 
   it('ignores verifiers without a finality config', async () => {

@@ -12,6 +12,7 @@ import { describe, it } from 'node:test'
 import {
   type Interface,
   type JsonRpcApiProvider,
+  ZeroAddress,
   getAddress,
   makeError,
   zeroPadValue,
@@ -757,7 +758,7 @@ describe('EVMChain multi-token pool send preflight', () => {
         ]),
         [sel(interfaces.OnRamp_v2_0, 'getDestChainConfig')]:
           interfaces.OnRamp_v2_0.encodeFunctionResult('getDestChainConfig', [
-            [ROUTER, 0n, 20, false, 0, 0, 0, REMOTE_TOKEN, [], [], '0x'],
+            [ROUTER, 0n, 20, false, 0, 0, 0, ZeroAddress, [], [], '0x'],
           ]),
       },
     }

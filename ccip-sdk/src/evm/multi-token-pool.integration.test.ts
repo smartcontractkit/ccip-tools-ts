@@ -275,7 +275,7 @@ describe(
     it('getLaneFeatures reports the token lane status, finality and rate limits', async (t) => {
       if (!deployed) return t.skip('staging multi-token pool not deployed')
       for (const [name, src, , S, D] of directions()) {
-        const [features, ccvFeatures, remote, config] = await Promise.all([
+        const [features, laneFeatures, remote, config] = await Promise.all([
           src.getLaneFeatures({ router: S.router, destChainSelector: D.selector, token: S.token }),
           src.getLaneFeatures({ router: S.router, destChainSelector: D.selector }),
           src.getTokenPoolRemote(POOL, D.selector, { token: S.token }),
@@ -293,8 +293,8 @@ describe(
             ? {}
             : intersectFinalityAllowed(
                 {
-                  finalityDepth: ccvFeatures[LaneFeature.FINALITY_FAST],
-                  finalitySafe: ccvFeatures[LaneFeature.FINALITY_SAFE],
+                  finalityDepth: laneFeatures[LaneFeature.FINALITY_FAST],
+                  finalitySafe: laneFeatures[LaneFeature.FINALITY_SAFE],
                 },
                 config,
               )

@@ -8,7 +8,7 @@ sidebar_position: 5
 
 # Faster-Than-Finality (FTF)
 
-FTF allows CCIP messages to be relayed before full source-chain finality by specifying a lower number of block confirmations. It is available on v2.0+ lanes where both the token pool and lane CCVs allow it.
+FTF allows CCIP messages to be relayed before full source-chain finality by specifying a lower number of block confirmations. It is available on v2.0+ lanes where the token pool, lane CCVs, and default executor allow it.
 
 ## Check FTF Availability
 
@@ -39,7 +39,7 @@ Interpret `FINALITY_FAST`:
 | `> 0` | v2.0+ with FTF | FTF enabled. Use `finality >= minValue` in V3 extraArgs. |
 
 :::note
-Without a `token`, the result reflects the lane: `undefined` for pre-v2.0, or the CCV-allowed finality for v2.0+. Lanes without a CCV finality config use `1` and `FINALITY_SAFE=true`. Pass a `token` to intersect the pool-specific value.
+Without a `token`, the result reflects the lane: `undefined` for pre-v2.0, or the finality allowed by its CCVs and default executor for v2.0+. Lanes without these configs use `1` and `FINALITY_SAFE=true`. Pass a `token` to intersect the pool-specific value.
 :::
 
 :::note

@@ -2602,19 +2602,19 @@ export abstract class Chain<F extends ChainFamily = ChainFamily> {
     // can't carry it (partial upgrade) — surfacing it there advertises a capability
     // getFee can't fulfil. Decide once, up front.
     const supportsFastFinality = await this.laneSupportsFastFinality(onRamp, opts.destChainSelector)
-    // The lane's CCVs are the baseline: the pool must not advertise a finality the verifier
-    // does not allow.
-    const ccvFinality = supportsFastFinality
-      ? await this.getLaneCCVFinality?.(onRamp, opts.destChainSelector)
+    // The lane's CCVs and default executor are the baseline: the pool must not advertise a
+    // finality any lane participant disallows.
+    const laneFinality = supportsFastFinality
+      ? await this.getLaneFinality?.(onRamp, opts.destChainSelector)
       : undefined
 
     const result: Partial<LaneFeatures> = {}
 
-    // Default FTF value for V2_0+ lanes if the lane's CCV exposes no finality config.
+    // Default FTF value for V2_0+ lanes if no lane participant exposes a finality config.
     if (supportsFastFinality) {
-      if (ccvFinality?.finalityDepth != null) {
-        result[LaneFeature.FINALITY_FAST] = ccvFinality.finalityDepth
-        if (ccvFinality.finalitySafe) result[LaneFeature.FINALITY_SAFE] = true
+      if (laneFinality?.finalityDepth != null) {
+        result[LaneFeature.FINALITY_FAST] = laneFinality.finalityDepth
+        if (laneFinality.finalitySafe) result[LaneFeature.FINALITY_SAFE] = true
       } else {
         result[LaneFeature.FINALITY_FAST] = 1
         result[LaneFeature.FINALITY_SAFE] = true
@@ -2641,7 +2641,7 @@ export abstract class Chain<F extends ChainFamily = ChainFamily> {
             delete result[LaneFeature.FINALITY_FAST]
             delete result[LaneFeature.FINALITY_SAFE]
           } else {
-            const finality = intersectFinalityAllowed(ccvFinality, poolFinality)
+            const finality = intersectFinalityAllowed(laneFinality, poolFinality)
             if (finality.finalityDepth != null)
               result[LaneFeature.FINALITY_FAST] = finality.finalityDepth
             else delete result[LaneFeature.FINALITY_FAST]
@@ -2687,16 +2687,16 @@ export abstract class Chain<F extends ChainFamily = ChainFamily> {
   }
 
   /**
-   * Finality the lane's CCVs allow, for {@link Chain.getLaneFeatures}.
+   * Finality the lane's CCVs and default executor allow, for {@link Chain.getLaneFeatures}.
    *
-   * Families that expose a lane CCV finality config implement this member.
+   * Families that expose these lane finality configs implement this member.
    *
    * @param onRamp - OnRamp of the lane.
    * @param destChainSelector - Destination chain selector of the lane.
-   * @returns The combined allowed finality of the lane's CCVs, or undefined when the family
-   *   does not expose one (the pool config then stands alone).
+   * @returns The combined allowed finality of the lane's participants, or undefined when the
+   *   family does not expose one (the pool config then stands alone).
    */
-  protected getLaneCCVFinality?(
+  protected getLaneFinality?(
     onRamp: string,
     destChainSelector: bigint,
   ): Promise<Partial<FinalityAllowed> | undefined>
