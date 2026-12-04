@@ -5,7 +5,7 @@ import { setFlagsFromString } from 'node:v8'
 import { runInNewContext } from 'node:vm'
 
 import { NATIVE_MINT } from '@solana/spl-token'
-import { AbiCoder, dataLength } from 'ethers'
+import { AbiCoder, dataLength, hexlify, toUtf8Bytes } from 'ethers'
 
 import { DEFAULT_API_RETRY_CONFIG } from './chain.ts'
 import { CCIPHttpError, CCIPTimeoutError } from './errors/index.ts'
@@ -23,6 +23,7 @@ import {
   getSourceDecimalsFromExtraData,
   getSourceTokenFromExtraData,
   isBase64,
+  isPrintableAscii,
   jsonParse,
   jsonStringify,
   leToBigInt,
@@ -115,6 +116,15 @@ describe('getBlockNumberAtOrAfter', () => {
     const base = 1_600_000_000
     const getBlockTimestamp = regular(base, 12)
     assert.equal(await getBlockNumberAtOrAfter(getBlockTimestamp, 10_000, base + 9_500 * 12), 9_500)
+  })
+})
+
+describe('isPrintableAscii', () => {
+  it('accepts only bytes from space through tilde', () => {
+    assert.equal(isPrintableAscii(new Uint8Array([32, 65, 126])), true)
+    for (const byte of [0, 31, 127, 255]) {
+      assert.equal(isPrintableAscii(new Uint8Array([32, byte, 126])), false, `byte ${byte}`)
+    }
   })
 })
 
@@ -218,6 +228,15 @@ describe('decodeAddress', () => {
       const decoded = decodeAddress(aptosBytes, ChainFamily.Aptos)
       // canonical short form strips a leading zero nibble, leaving odd-length hex
       assert.equal(decoded, '0x101010101010101010101010101010101010101010101010101010101010101')
+    })
+  })
+
+  describe('Sui addresses', () => {
+    it('should decode UTF-8-encoded coin types from EVM remote token configs', () => {
+      const coinType =
+        '0xde9a44c43b1e5cf3bee4ae5d6c1aa53f2981513ab3354ebace4fba470f44f92a::ccip_burn_mint_token::CCIP_BURN_MINT_TOKEN'
+      const encoded = hexlify(toUtf8Bytes(coinType))
+      assert.equal(decodeAddress(encoded, ChainFamily.Sui), coinType)
     })
   })
 

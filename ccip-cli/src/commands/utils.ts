@@ -20,6 +20,7 @@ import {
   getCCIPExplorerUrl,
   getDataBytes,
   getSourceTokenFromExtraData,
+  isPrintableAscii,
   networkInfo,
   resolveTokenDecimals,
   supportedChains,
@@ -383,19 +384,18 @@ export function omit<T extends Record<string, unknown>, K extends string>(
 // tests if the data looks like a UTF-8 string (with length prefix) and decode that before
 function formatDataString(data: string): Record<string, string> {
   const bytes = getDataBytes(data)
-  const isPrintableChars = (bytes_: Uint8Array) => bytes_.every((b) => 32 <= b && b <= 126)
   if (bytes.length > 64 && toBigInt(bytes.subarray(0, 32)) === 32n) {
     const len = toBigInt(bytes.subarray(32, 64))
     if (
       len < 512 &&
       bytes.length - 64 === Math.ceil(Number(len) / 32) * 32 &&
-      isPrintableChars(bytes.subarray(64, 64 + Number(len))) &&
+      isPrintableAscii(bytes.subarray(64, 64 + Number(len))) &&
       bytes.subarray(64 + Number(len)).every((b) => b === 0)
     ) {
       return { data: toUtf8String(bytes.subarray(64, 64 + Number(len))) }
     }
   }
-  if (bytes.length > 0 && isPrintableChars(bytes)) return { data: toUtf8String(bytes) }
+  if (bytes.length > 0 && isPrintableAscii(bytes)) return { data: toUtf8String(bytes) }
   return formatData('data', data)
 }
 

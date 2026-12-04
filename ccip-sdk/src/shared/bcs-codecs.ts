@@ -12,6 +12,7 @@ import {
   getBytes,
   hexlify,
   toBeHex,
+  toUtf8String,
   zeroPadBytes,
 } from 'ethers'
 
@@ -26,7 +27,13 @@ import {
   SuiExtraArgsV1Tag,
 } from '../extra-args.ts'
 import { ChainFamily } from '../networks.ts'
-import { decodeAddress, getAddressBytes, getDataBytes, toLeArray } from '../utils.ts'
+import {
+  decodeAddress,
+  getAddressBytes,
+  getDataBytes,
+  isPrintableAscii,
+  toLeArray,
+} from '../utils.ts'
 
 /**
  * BCS codec for decoding EVM extra args on Move chains (Aptos/Sui).
@@ -180,9 +187,11 @@ export function decodeMoveExtraArgs(
  * string. Parse such addresses back with {@link getAddressBytes} — raw
  * `getBytes`/`hexlify` assume whole-byte hex and reject them.
  *
- * @param bytes - Bytes to convert (an optional `::module` suffix on string input is preserved).
+ * @param bytes - Bytes to convert. String input and UTF-8-encoded bytes may include a
+ *   `::module::Type` suffix, which is preserved.
  * @returns Address as 0x-prefixed hex string in canonical short form.
- * @throws {@link CCIPDataFormatUnsupportedError} if bytes length exceeds 32
+ * @throws {@link CCIPDataFormatUnsupportedError} if address bytes exceed 32 and the input is not
+ *   a UTF-8-encoded Move type
  */
 export function getMoveAddress(bytes: BytesLike | readonly number[]): string {
   let suffix = ''
@@ -195,8 +204,11 @@ export function getMoveAddress(bytes: BytesLike | readonly number[]): string {
     }
   }
   bytes = getDataBytes(bytes)
-  if (bytes.length > 32)
+  if (bytes.length > 32) {
+    const moveType = isPrintableAscii(bytes) ? toUtf8String(bytes) : undefined
+    if (moveType?.startsWith('0x') && moveType.includes('::')) return getMoveAddress(moveType)
     throw new CCIPDataFormatUnsupportedError(`Move address exceeds 32 bytes: ${hexlify(bytes)}`)
+  }
   return hexlify(bytes).replace(/^0x0+/, '0x').replace(/0x$/, '0x0') + suffix
 }
 
