@@ -7,6 +7,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+- SDK (EVM): `getLaneFeatures` reads `getAllowedFinalityConfig` from the lane's CCVs and intersects them with the token pool's finality: safe stays allowed only when all allow it, and a zero depth on any side disables non-zero depths
 - SDK (EVM): CCIP 2.0 `getVerifications` rebuilds CommitteeVerifier `ccvData` from current signers across all sources, so messages signed before a signer removal can execute
 - CLI: `token` takes `--wallet` (`-w`) and reads the address from it; without `--holder` and `--wallet`, it uses the wallet from env vars. The output `holder` is the address in its standard form
 - CLI: a Ledger wallet waits up to 2 minutes for the device to be connected and unlocked, and opens the network's app on the device, instead of failing

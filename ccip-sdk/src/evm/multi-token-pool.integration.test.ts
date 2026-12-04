@@ -20,6 +20,7 @@ import { reachableRpcEndpoint } from '../../../scripts/test-endpoints.ts'
 import { useResource } from '../../../scripts/useResource.ts'
 import { type RateLimiterState, LaneFeature } from '../chain.ts'
 import { CCIPLocalTokenRequiredError, CCIPTokenNotConfiguredError } from '../errors/index.ts'
+import { intersectFinalityAllowed } from '../extra-args.ts'
 import { getDestTokenAmount } from '../gas.ts'
 import { ExecutionState } from '../types.ts'
 import {
@@ -274,8 +275,9 @@ describe(
     it('getLaneFeatures reports the token lane status, finality and rate limits', async (t) => {
       if (!deployed) return t.skip('staging multi-token pool not deployed')
       for (const [name, src, , S, D] of directions()) {
-        const [features, remote, config] = await Promise.all([
+        const [features, ccvFeatures, remote, config] = await Promise.all([
           src.getLaneFeatures({ router: S.router, destChainSelector: D.selector, token: S.token }),
+          src.getLaneFeatures({ router: S.router, destChainSelector: D.selector }),
           src.getTokenPoolRemote(POOL, D.selector, { token: S.token }),
           src.getTokenPoolConfig(POOL, { token: S.token }),
         ])
@@ -286,14 +288,24 @@ describe(
           remote.outboundRateLimiterState?.capacity,
           name,
         )
-        // FAST_RATE_LIMITS only when the fast bucket is enabled
+        const finality =
+          config.finalityDepth == null
+            ? {}
+            : intersectFinalityAllowed(
+                {
+                  finalityDepth: ccvFeatures[LaneFeature.FINALITY_FAST],
+                  finalitySafe: ccvFeatures[LaneFeature.FINALITY_SAFE],
+                },
+                config,
+              )
         assert.equal(
           LaneFeature.FAST_RATE_LIMITS in features,
-          remote.fastOutboundRateLimiterState != null,
+          Boolean(finality.finalityDepth || finality.finalitySafe) &&
+            remote.fastOutboundRateLimiterState != null,
           name,
         )
-        if (config.finalityDepth)
-          assert.equal(features[LaneFeature.FINALITY_FAST], config.finalityDepth, name)
+        assert.equal(features[LaneFeature.FINALITY_FAST], finality.finalityDepth, name)
+        assert.equal(features[LaneFeature.FINALITY_SAFE], finality.finalitySafe, name)
       }
     })
 

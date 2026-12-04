@@ -19,6 +19,7 @@ import {
 import { decodeExtraArgs } from '../extra-args.ts'
 import { decodeMessageV1 } from '../messages.ts'
 import { ChainFamily } from '../networks.ts'
+import { isPrintableAscii } from '../utils.ts'
 import { defaultAbiCoder, getPoolErrorInterfaces, interfaces } from './const.ts'
 
 type FragmentMatch = readonly [
@@ -130,11 +131,8 @@ function decodePartial(inputs: readonly ParamType[], data: BytesLike): Result | 
         if (start + 32 > bytes.length) return
         const declaredLength = Number(hexlify(bytes.subarray(start, start + 32)))
         const raw = bytes.subarray(start + 32, start + 32 + declaredLength)
-        // like the CLI's string heuristic: only printable ASCII reads as text
         const text =
-          param.baseType === 'string' && raw.every((b) => 32 <= b && b <= 126)
-            ? toUtf8String(raw)
-            : undefined
+          param.baseType === 'string' && isPrintableAscii(raw) ? toUtf8String(raw) : undefined
         values.push(
           raw.length < declaredLength
             ? { data: raw, declaredLength, text }

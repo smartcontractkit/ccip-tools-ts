@@ -38,6 +38,7 @@ import {
   type SVMExtraArgsV1,
   type SuiExtraArgsV1,
   encodeFinality,
+  intersectFinalityAllowed,
   isFinalityAllowed,
 } from './extra-args.ts'
 import type { EstimateMessageInput, GetRequiredCCVsMessage, GetRequiredCCVsResult } from './gas.ts'
@@ -2601,13 +2602,23 @@ export abstract class Chain<F extends ChainFamily = ChainFamily> {
     // can't carry it (partial upgrade) — surfacing it there advertises a capability
     // getFee can't fulfil. Decide once, up front.
     const supportsFastFinality = await this.laneSupportsFastFinality(onRamp, opts.destChainSelector)
+    // The lane's CCVs are the baseline: the pool must not advertise a finality the verifier
+    // does not allow.
+    const ccvFinality = supportsFastFinality
+      ? await this.getLaneCCVFinality?.(onRamp, opts.destChainSelector)
+      : undefined
 
     const result: Partial<LaneFeatures> = {}
 
-    // default FTF value for V2_0+ lanes if no token/pool or pool doesn't specify
+    // Default FTF value for V2_0+ lanes if the lane's CCV exposes no finality config.
     if (supportsFastFinality) {
-      result[LaneFeature.FINALITY_FAST] = 1
-      result[LaneFeature.FINALITY_SAFE] = true
+      if (ccvFinality?.finalityDepth != null) {
+        result[LaneFeature.FINALITY_FAST] = ccvFinality.finalityDepth
+        if (ccvFinality.finalitySafe) result[LaneFeature.FINALITY_SAFE] = true
+      } else {
+        result[LaneFeature.FINALITY_FAST] = 1
+        result[LaneFeature.FINALITY_SAFE] = true
+      }
     }
 
     if (opts.token) {
@@ -2620,16 +2631,24 @@ export abstract class Chain<F extends ChainFamily = ChainFamily> {
         // lanes FINALITY_FAST stays undefined ("pre-v2.0 / not supported").
         let fastRateLimitsApply = false
         if (supportsFastFinality) {
-          const { finalityDepth, finalitySafe } = await this.getTokenPoolFinality(
+          const poolFinality = await this.getTokenPoolFinality(
             tokenPool,
             opts.destChainSelector,
             opts.token,
           )
-          if (finalityDepth != null) result[LaneFeature.FINALITY_FAST] = finalityDepth
-          else delete result[LaneFeature.FINALITY_FAST]
-          if (finalitySafe) result[LaneFeature.FINALITY_SAFE] = true
-          else delete result[LaneFeature.FINALITY_SAFE]
-          fastRateLimitsApply = Boolean(finalityDepth || finalitySafe)
+          // A pool without a finality config (pre-v2.0) cannot carry FTF/FCR.
+          if (poolFinality.finalityDepth == null) {
+            delete result[LaneFeature.FINALITY_FAST]
+            delete result[LaneFeature.FINALITY_SAFE]
+          } else {
+            const finality = intersectFinalityAllowed(ccvFinality, poolFinality)
+            if (finality.finalityDepth != null)
+              result[LaneFeature.FINALITY_FAST] = finality.finalityDepth
+            else delete result[LaneFeature.FINALITY_FAST]
+            if (finality.finalitySafe) result[LaneFeature.FINALITY_SAFE] = true
+            else delete result[LaneFeature.FINALITY_SAFE]
+            fastRateLimitsApply = Boolean(finality.finalityDepth || finality.finalitySafe)
+          }
         }
 
         const remote = await this.getTokenPoolRemote(tokenPool, opts.destChainSelector, {
@@ -2666,6 +2685,21 @@ export abstract class Chain<F extends ChainFamily = ChainFamily> {
     const [, version] = await this.typeAndVersion(onRamp)
     return version >= CCIPVersion.V2_0
   }
+
+  /**
+   * Finality the lane's CCVs allow, for {@link Chain.getLaneFeatures}.
+   *
+   * Families that expose a lane CCV finality config implement this member.
+   *
+   * @param onRamp - OnRamp of the lane.
+   * @param destChainSelector - Destination chain selector of the lane.
+   * @returns The combined allowed finality of the lane's CCVs, or undefined when the family
+   *   does not expose one (the pool config then stands alone).
+   */
+  protected getLaneCCVFinality?(
+    onRamp: string,
+    destChainSelector: bigint,
+  ): Promise<Partial<FinalityAllowed> | undefined>
 
   /**
    * Finality a token pool allows for transfers on a lane, for {@link Chain.getLaneFeatures}.
