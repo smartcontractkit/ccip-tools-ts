@@ -1944,7 +1944,14 @@ export abstract class Chain<F extends ChainFamily = ChainFamily> {
         if (status.status === 'paused') throw new CCIPTokenTransferPausedError(status, lane)
         throw new CCIPLaneConfigIncompleteError(status.missing, lane)
       }
-      if (!remote.inboundRateLimiterState) continue
+      // a non-default finality consumes the fast bucket; a disabled one falls back to the
+      // default bucket, as the pool does (mirrors the outbound selection in checkSend)
+      const fast = message.finality != null && encodeFinality(message.finality) !== 0
+      const bucket =
+        fast && 'fastInboundRateLimiterState' in remote && remote.fastInboundRateLimiterState
+          ? remote.fastInboundRateLimiterState
+          : remote.inboundRateLimiterState
+      if (!bucket) continue
       // EVM pools debit the inbound bucket in local units only from 1.6.1
       // (TokenPool._validateReleaseOrMint); 1.5.1 and 1.6.0 consume the source-denominated
       // amount. Every other family debits local units at all versions.
@@ -1952,8 +1959,8 @@ export abstract class Chain<F extends ChainFamily = ChainFamily> {
         this.network.family === ChainFamily.EVM && poolVersion != null && poolVersion < '1.6.1'
           ? ta.amount
           : localAmount
-      if (bucketAmount > remote.inboundRateLimiterState.tokens) {
-        throw new CCIPRateLimitExceededError('INBOUND', remote.inboundRateLimiterState, {
+      if (bucketAmount > bucket.tokens) {
+        throw new CCIPRateLimitExceededError('INBOUND', bucket, {
           token,
           amount: bucketAmount,
           tokenPool: tokenPool!,
