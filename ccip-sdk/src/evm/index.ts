@@ -87,9 +87,11 @@ import {
 } from '../errors/index.ts'
 import {
   type ExtraArgs,
+  type FinalityAllowed,
   type FinalityRequested,
   decodeFinalityAllowed,
   encodeFinality,
+  intersectFinalityAllowed,
 } from '../extra-args.ts'
 import { createRateLimitedFetch, fetchProfileForUrl } from '../fetch.ts'
 import {
@@ -142,6 +144,7 @@ import type Token_ABI from './abi/BurnMintERC677Token.ts'
 import type CCTPVerifier_2_0_ABI from './abi/CCTPVerifier_2_0.ts'
 import CommitStore_1_2_ABI from './abi/CommitStore_1_2.ts'
 import CommitStore_1_5_ABI from './abi/CommitStore_1_5.ts'
+import type CommitteeVerifier_2_0_ABI from './abi/CommitteeVerifier_2_0.ts'
 import type FeeQuoter_1_6_ABI from './abi/FeeQuoter_1_6.ts'
 import type FeeQuoter_2_0_ABI from './abi/FeeQuoter_2_0.ts'
 import type TokenPool_1_5_ABI from './abi/LockReleaseTokenPool_1_5.ts'
@@ -1291,6 +1294,69 @@ export class EVMChain extends Chain<typeof ChainFamily.EVM> {
       }
       default:
         throw new CCIPVersionUnsupportedError(version)
+    }
+  }
+
+  /** {@inheritDoc Chain.getLaneFinality} */
+  protected override async getLaneFinality(
+    onRamp: string,
+    destChainSelector: bigint,
+  ): Promise<Partial<FinalityAllowed> | undefined> {
+    const onRampContract = new Contract(
+      onRamp,
+      interfaces.OnRamp_v2_0,
+      this.provider,
+    ) as unknown as TypedContract<typeof OnRamp_2_0_ABI>
+    const laneConfig = resultToObject(
+      await onRampContract.getDestChainConfig(destChainSelector),
+    ) as {
+      laneMandatedCCVs?: readonly string[]
+      defaultCCVs?: readonly string[]
+      defaultExecutor?: string
+    }
+
+    let combined: Partial<FinalityAllowed> | undefined
+    for (const address of new Set([
+      ...(laneConfig.laneMandatedCCVs ?? []),
+      ...(laneConfig.defaultCCVs ?? []),
+      ...(laneConfig.defaultExecutor && laneConfig.defaultExecutor !== ZeroAddress
+        ? [laneConfig.defaultExecutor]
+        : []),
+    ])) {
+      const finality = await this.getContractFinality(address, destChainSelector)
+      if (finality) combined = intersectFinalityAllowed(combined, finality)
+    }
+    return combined
+  }
+
+  /**
+   * Allowed finality of one lane contract. A VersionedVerifierResolver is resolved to its outbound
+   * implementation first; any implementation exposing `getAllowedFinalityConfig` participates.
+   */
+  private async getContractFinality(
+    address: string,
+    destChainSelector: bigint,
+  ): Promise<FinalityAllowed | undefined> {
+    let target = address
+    const [type] = await this.typeAndVersion(target)
+    if (type === 'VersionedVerifierResolver') {
+      const resolver = new Contract(
+        target,
+        interfaces.VersionedVerifierResolver_v2_0,
+        this.provider,
+      ) as unknown as TypedContract<typeof VersionedVerifierResolver_2_0_ABI>
+      target = (await resolver.getOutboundImplementation(destChainSelector, '0x')) as string
+    }
+    const contract = new Contract(
+      target,
+      interfaces.CommitteeVerifier_v2_0,
+      this.provider,
+    ) as unknown as TypedContract<typeof CommitteeVerifier_2_0_ABI>
+    try {
+      return decodeFinalityAllowed(await contract.getAllowedFinalityConfig())
+    } catch (err) {
+      if (isError(err, 'CALL_EXCEPTION') || isError(err, 'BAD_DATA')) return undefined
+      throw err
     }
   }
 

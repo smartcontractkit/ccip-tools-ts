@@ -493,13 +493,11 @@ Query native or token balance for an address.
 
 **Optional:**
 
-| Option     | Alias                  | Description                                                                                                   |
-| ---------- | ---------------------- | ------------------------------------------------------------------------------------------------------------- |
-| `--holder` | `-H`, `--wallet`, `-w` | Address to query, or any [`--wallet`](#wallet) value to read the address from (default: wallet from env vars) |
-| `--token`  | `-t`                   | Token address (omit for native token balance)                                                                 |
-
-A value that is a valid address for the network is used as the address. On Aptos and Sui, a
-32-byte hex value is an address, so give a raw private key in a file or an env var.
+| Option     | Alias | Description                                                                                    |
+| ---------- | ----- | ---------------------------------------------------------------------------------------------- |
+| `--holder` | `-H`  | Address to query (default: address of the wallet)                                              |
+| `--wallet` | `-w`  | [Wallet](#wallet) to read the address from, without `--holder` (default: wallet from env vars) |
+| `--token`  | `-t`  | Token address (omit for native token balance)                                                  |
 
 #### Examples
 

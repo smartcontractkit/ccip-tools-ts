@@ -127,6 +127,7 @@ export {
   getDataBytes,
   getSourceTokenFromExtraData,
   isCantonPartyId,
+  isPrintableAscii,
   isSupportedTxHash,
   jsonParse,
   jsonStringify,
