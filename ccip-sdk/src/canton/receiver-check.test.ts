@@ -80,7 +80,9 @@ describe('checkCantonReceiver', () => {
       status: 'valid',
       packages: [{ name: 'ccip-core-v2', version: '2.1.0' }],
     })
-    assert.ok(seen[0]!.url.startsWith('https://eds.ccip.chain.link'))
+    const requestUrl = new URL(seen[0]!.url)
+    assert.equal(requestUrl.protocol, 'https:')
+    assert.equal(requestUrl.hostname, 'eds.ccip.chain.link')
   })
 
   it('returns an invalid verdict with missing packages and reason', async () => {
@@ -99,7 +101,9 @@ describe('checkCantonReceiver', () => {
     assert.deepEqual(result.missingPackages, ['ccip-runtime-v2', 'ccip-receiver-v2'])
     assert.deepEqual(result.packages, [{ name: 'ccip-core-v2', version: '2.1.0' }])
     assert.match(result.reason, /missing required packages/)
-    assert.ok(seen[0]!.url.startsWith(EDS_URL))
+    const actualUrl = new URL(seen[0]!.url)
+    const expectedBaseUrl = new URL(EDS_URL)
+    assert.equal(actualUrl.origin, expectedBaseUrl.origin)
   })
 
   it('reports a 404 EDS as not-implemented', async () => {
