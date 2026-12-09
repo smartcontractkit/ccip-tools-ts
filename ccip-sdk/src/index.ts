@@ -181,6 +181,11 @@ export type {
 export type { CantonRpcProvider } from './canton/types.ts'
 export { CantonJsonRpcProvider, parsePartyId } from './canton/index.ts'
 export {
+  type CantonReceiverCheckPackage,
+  type CantonReceiverCheckResult,
+  checkCantonReceiver,
+} from './canton/index.ts'
+export {
   type CantonOperationalDefaults,
   CANTON_FEE_TOKEN_CLI_SYMBOLS,
   DEFAULT_CANTON_FEE_TRANSFER_FACTORY_AMOUNT,
