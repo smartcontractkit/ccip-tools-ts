@@ -128,18 +128,20 @@ describe('EdsProvider clients', () => {
       edsUrlsByOwner: { '*': ['https://eds-1.example', 'https://eds-2.example'] },
       fetch: async (request) => {
         seen.push(request.url)
-        if (request.url.startsWith('https://eds-1.example')) throw new TypeError('fetch failed')
+        if (new URL(request.url).host === 'eds-1.example') throw new TypeError('fetch failed')
         return Response.json({ ok: true })
       },
     })
     const { data, error } = await provider
-      .globalClientFor(HASHED)
-      .GET('/ccip/v1/global/PerPartyRouter/factory')
+      .ccipClientFor(HASHED)
+      .GET('/ccip/v1/global/TokenAdminRegistry/token/{instrumentId}', {
+        params: { path: { instrumentId: '0x01' } },
+      })
     assert.equal(error, undefined)
     assert.deepEqual(data, { ok: true })
     assert.deepEqual(seen, [
-      'https://eds-1.example/ccip/v1/global/PerPartyRouter/factory',
-      'https://eds-2.example/ccip/v1/global/PerPartyRouter/factory',
+      'https://eds-1.example/ccip/v1/global/TokenAdminRegistry/token/0x01',
+      'https://eds-2.example/ccip/v1/global/TokenAdminRegistry/token/0x01',
     ])
   })
 })

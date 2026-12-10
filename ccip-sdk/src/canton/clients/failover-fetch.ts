@@ -55,7 +55,9 @@ export function failoverFetch(
   return async (request: Request): Promise<Response> => {
     // A Request body can be read only once; buffer it so each attempt can resend it.
     const body =
-      request.method === 'GET' || request.method === 'HEAD' ? undefined : await request.arrayBuffer()
+      request.method === 'GET' || request.method === 'HEAD'
+        ? undefined
+        : await request.arrayBuffer()
 
     let lastError: unknown
     for (const [i, baseUrl] of baseUrls.entries()) {
