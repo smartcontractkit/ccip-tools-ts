@@ -206,6 +206,35 @@ describe('estimateExecGasForRequest', () => {
     assert.match(sendCall.arguments[1][0].data, /^0x85572ffb/) // ccipReceive selector
   })
 
+  it('forwards flat pre-send extra args to the destination message', async () => {
+    const onRamp = getAddress(hexlify(randomBytes(20)))
+    const offRamp = getAddress(hexlify(randomBytes(20)))
+    const router = getAddress(hexlify(randomBytes(20)))
+
+    const chains = createMockChains(onRamp, offRamp)
+    mockSourceChain = chains.mockSourceChain
+    mockDestChain = chains.mockDestChain
+    mockDestChain.getRouterForOffRamp = mock.fn(async () => router)
+
+    await estimateReceiveExecution({
+      source: mockSourceChain,
+      dest: mockDestChain,
+      routerOrRamp: onRamp,
+      message: {
+        receiver: getAddress(hexlify(randomBytes(20))),
+        gasLimit: 25_000_000n,
+        allowOutOfOrderExecution: false,
+      },
+    })
+
+    const checkMessage = mockDestChain.checkExecute.mock.calls[0]!.arguments[0].message
+    assert.equal(checkMessage.extraArgs.gasLimit, 25_000_000n)
+    assert.equal(checkMessage.extraArgs.allowOutOfOrderExecution, false)
+    const estimateMessage =
+      mockDestChain.estimateReceiveExecution.mock.calls[0]!.arguments[0].message
+    assert.equal(estimateMessage.extraArgs.gasLimit, 25_000_000n)
+  })
+
   it('should estimate gas correctly for v1.5', async () => {
     const onRamp = getAddress(hexlify(randomBytes(20)))
     const offRamp = getAddress(hexlify(randomBytes(20)))

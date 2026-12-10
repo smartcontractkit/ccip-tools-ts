@@ -20,6 +20,7 @@ import {
   getCCIPExplorerUrl,
   getDataBytes,
   getSourceTokenFromExtraData,
+  isPrintableAscii,
   networkInfo,
   resolveTokenDecimals,
   supportedChains,
@@ -383,19 +384,18 @@ export function omit<T extends Record<string, unknown>, K extends string>(
 // tests if the data looks like a UTF-8 string (with length prefix) and decode that before
 function formatDataString(data: string): Record<string, string> {
   const bytes = getDataBytes(data)
-  const isPrintableChars = (bytes_: Uint8Array) => bytes_.every((b) => 32 <= b && b <= 126)
   if (bytes.length > 64 && toBigInt(bytes.subarray(0, 32)) === 32n) {
     const len = toBigInt(bytes.subarray(32, 64))
     if (
       len < 512 &&
       bytes.length - 64 === Math.ceil(Number(len) / 32) * 32 &&
-      isPrintableChars(bytes.subarray(64, 64 + Number(len))) &&
+      isPrintableAscii(bytes.subarray(64, 64 + Number(len))) &&
       bytes.subarray(64 + Number(len)).every((b) => b === 0)
     ) {
       return { data: toUtf8String(bytes.subarray(64, 64 + Number(len))) }
     }
   }
-  if (bytes.length > 0 && isPrintableChars(bytes)) return { data: toUtf8String(bytes) }
+  if (bytes.length > 0 && isPrintableAscii(bytes)) return { data: toUtf8String(bytes) }
   return formatData('data', data)
 }
 
@@ -576,6 +576,7 @@ export async function prettyVerifications(
  */
 function wrapText(text: string, maxWidth: number, threshold: number = 0.1): string[] {
   const lines: string[] = []
+  const thresholdDistance = Math.floor(maxWidth * threshold)
 
   // First split by existing line breaks
   const existingLines = text.split('\n')
@@ -589,30 +590,28 @@ function wrapText(text: string, maxWidth: number, threshold: number = 0.1): stri
 
       if (testLine.length <= maxWidth) {
         currentLine = testLine
-      } else {
-        if (currentLine) {
-          lines.push(currentLine)
-          currentLine = word
-        } else {
-          // Word is longer than maxWidth, break it
-          const thresholdDistance = Math.floor(maxWidth * threshold)
-          let remaining = word
-
-          while (remaining.length > maxWidth) {
-            let breakPoint = maxWidth
-            // Look for a good break point within threshold distance
-            for (let i = maxWidth - thresholdDistance; i < maxWidth; i++) {
-              if (remaining[i] === '-' || remaining[i] === '_') {
-                breakPoint = i + 1
-                break
-              }
-            }
-            lines.push(remaining.substring(0, breakPoint))
-            remaining = remaining.substring(breakPoint)
-          }
-          currentLine = remaining
-        }
+        continue
       }
+
+      if (currentLine) {
+        lines.push(currentLine)
+      }
+
+      // Break an overlong word into pieces, even after flushing a prefix line. Look for a good
+      // break point within the threshold distance.
+      let remaining = word
+      while (remaining.length > maxWidth) {
+        let breakPoint = maxWidth
+        for (let i = maxWidth - thresholdDistance; i < maxWidth; i++) {
+          if (remaining[i] === '-' || remaining[i] === '_') {
+            breakPoint = i + 1
+            break
+          }
+        }
+        lines.push(remaining.substring(0, breakPoint))
+        remaining = remaining.substring(breakPoint)
+      }
+      currentLine = remaining
     }
 
     if (currentLine) {

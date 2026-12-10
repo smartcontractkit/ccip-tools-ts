@@ -3,19 +3,23 @@ import {
   type EventFragment,
   type FunctionFragment,
   type Interface,
+  type ParamType,
   ErrorFragment,
   Fragment,
   Result,
   dataLength,
   dataSlice,
+  getBytes,
   hexlify,
   isBytesLike,
   isHexString,
+  toUtf8String,
 } from 'ethers'
 
 import { decodeExtraArgs } from '../extra-args.ts'
 import { decodeMessageV1 } from '../messages.ts'
 import { ChainFamily } from '../networks.ts'
+import { isPrintableAscii } from '../utils.ts'
 import { defaultAbiCoder, getPoolErrorInterfaces, interfaces } from './const.ts'
 
 type FragmentMatch = readonly [
@@ -99,6 +103,57 @@ export function getErrorData(err: unknown): string | undefined {
 }
 
 /**
+ * A dynamic value that extends past the available revert data.
+ * `ExecutionStateChanged.returnData` is capped on-chain (Internal.MAX_RET_BYTES), so a nested
+ * error may be cut off mid-encoding. Keep the raw prefix and the declared size.
+ */
+interface TruncatedValue {
+  readonly data: Uint8Array
+  readonly declaredLength: number
+  /** the prefix as text, when the value is a printable string */
+  readonly text?: string
+}
+
+function isTruncatedValue(data: unknown): data is TruncatedValue {
+  return !!data && typeof data === 'object' && 'declaredLength' in data
+}
+
+/** Decode simple fields from a truncated payload, keeping raw prefixes of cut-off bytes. */
+function decodePartial(inputs: readonly ParamType[], data: BytesLike): Result | undefined {
+  const bytes = getBytes(data)
+  const values: unknown[] = []
+  let offset = 0
+  for (const param of inputs) {
+    if (offset + 32 > bytes.length) return
+    try {
+      if (param.baseType === 'bytes' || param.baseType === 'string') {
+        const start = Number(hexlify(bytes.subarray(offset, offset + 32)))
+        if (start + 32 > bytes.length) return
+        const declaredLength = Number(hexlify(bytes.subarray(start, start + 32)))
+        const raw = bytes.subarray(start + 32, start + 32 + declaredLength)
+        const text =
+          param.baseType === 'string' && isPrintableAscii(raw) ? toUtf8String(raw) : undefined
+        values.push(
+          raw.length < declaredLength
+            ? { data: raw, declaredLength, text }
+            : (text ?? hexlify(raw)),
+        )
+      } else {
+        values.push(defaultAbiCoder.decode([param], bytes.subarray(offset, offset + 32))[0])
+      }
+    } catch {
+      // Tuples, arrays, and malformed values use the raw fallback.
+      return
+    }
+    offset += 32
+  }
+  return Result.fromItems(
+    values,
+    inputs.map(({ name }) => name || null),
+  )
+}
+
+/**
  * Try to parse selector and data with any known ABI
  * selector must be either:
  * - Error, Function or Event name or signature
@@ -107,6 +162,8 @@ export function getErrorData(err: unknown): string | undefined {
  * A 32-byte topicHash match wins over a 4-byte selector match.
  * If data is provided, it will be parsed with the fragment's inputs. For events, only the
  * non-indexed arguments are parsed. Without data, the bytes after a hex selector are the data.
+ * Truncated payloads keep the arguments that fit; a dynamic value cut short is marked with its
+ * raw prefix and declared length instead of dropping the whole decode.
  *
  * @param selector - error, function or event selector
  * @param data - data to parse as fragment's inputs
@@ -134,16 +191,15 @@ export function parseWithFragment(
     if (selector.length > keyLength) data = '0x' + selector.slice(keyLength)
   }
   if (res && data) {
-    let parsed
     const [fragment] = res
+    const inputs = fragment.inputs.filter(({ indexed }) => !indexed)
+    let parsed
     try {
-      parsed = defaultAbiCoder.decode(
-        fragment.inputs.filter(({ indexed }) => !indexed),
-        data,
-      )
+      parsed = defaultAbiCoder.decode(inputs, data)
     } catch (_) {
-      // ignore
+      // ignore; retry keeping the values that fit a truncated payload
     }
+    parsed ??= decodePartial(inputs, data)
     if (parsed) return [...res, parsed]
   }
   return res
@@ -185,6 +241,14 @@ export function recursiveParseError(
       [] as ReturnType<typeof recursiveParseError>,
     )
   }
+  if (isTruncatedValue(data)) {
+    return [
+      ...(data.text != null
+        ? [[key, data.text] as const]
+        : recursiveParseError(key, hexlify(data.data))),
+      [j(key, 'truncated'), `${data.declaredLength} bytes declared, ${data.data.length} available`],
+    ]
+  }
   if (!isBytesLike(data) || [0, 20].includes(dataLength(data))) {
     return [[key, data]]
   }
@@ -205,7 +269,15 @@ export function recursiveParseError(
   const res = [[key_, desc.substring(desc.indexOf(' ') + 1)]] as ReturnType<
     typeof recursiveParseError
   >
-  if (!args) return res
+  if (!args) {
+    // Known selector, but its arguments did not decode (for example a payload truncated
+    // on-chain). Keep the raw bytes after the selector (already named above) instead of
+    // silently dropping them.
+    const selectorLength = Fragment.isEvent(fragment) ? 32 : 4
+    return dataLength(data) > selectorLength
+      ? [...res, [j(key, 'data'), dataSlice(data, selectorLength)]]
+      : res
+  }
   res.push(...recursiveParseError(key, args))
   return res
 }

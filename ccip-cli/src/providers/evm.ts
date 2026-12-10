@@ -21,6 +21,8 @@ import {
   Wallet,
 } from 'ethers'
 
+import { openLedgerApp } from './ledger.ts'
+
 // monkey-patch @ethers-ext/signer-ledger to preserve path when `.connect`ing provider
 Object.assign(LedgerSigner.prototype, {
   connect: function (this: LedgerSigner, provider?: Provider | null) {
@@ -143,7 +145,11 @@ export async function loadEvmWallet(
     let derivationPath = walletOpt.split(':')[1]
     if (derivationPath && !isNaN(Number(derivationPath)))
       derivationPath = `m/44'/60'/${derivationPath}'/0/0`
-    const ledger = new LedgerSigner(HIDTransport, provider, derivationPath)
+    const ledger = new LedgerSigner(
+      await openLedgerApp('Ethereum', logger),
+      provider,
+      derivationPath,
+    )
     logger.info('Ledger connected:', await ledger.getAddress(), ', derivationPath:', ledger.path)
     return ledger
   }

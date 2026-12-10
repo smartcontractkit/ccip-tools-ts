@@ -1,9 +1,9 @@
 import { createHash, createPrivateKey, createPublicKey, sign } from 'node:crypto'
 
-import type { TransactionSigner } from '@chainlink/ccip-sdk/src/canton/provider.ts'
 import {
   type Logger,
   type SinglePartySignatures,
+  type TransactionSigner,
   CCIPArgumentInvalidError,
   CCIPInteractiveRequiredError,
 } from '@chainlink/ccip-sdk/src/index.ts'
@@ -19,11 +19,11 @@ import CantonLedger, {
   SIGNATURE_FRAMING_BYTE,
   STATUS,
 } from '@ledgerhq/hw-app-canton/lib/index'
-import HIDTransport from '@ledgerhq/hw-transport-node-hid/lib/TransportNodeHid'
 import { TransportStatusError } from '@ledgerhq/hw-transport/errors'
 // @ts-ignore
 import BIPPath from 'bip32-path'
 
+import { openLedgerApp } from '../ledger.ts'
 import { loadCantonConfig } from './config.ts'
 
 // Unexported constants, copied from:
@@ -64,8 +64,8 @@ export class CantonLedgerSigner implements TransactionSigner {
     this.fingerprint = derivePartyFingerprint(party)
   }
 
-  static async create(derivationPath: string, party: string) {
-    const transport = await HIDTransport.default.create()
+  static async create(derivationPath: string, party: string, logger: Logger = console) {
+    const transport = await openLedgerApp('Canton', logger)
     const signer = new CantonLedger.default(transport)
     const ledgerSigner = new CantonLedgerSigner(signer, derivationPath, party)
 
@@ -443,7 +443,7 @@ export async function loadCantonWallet(
       else if (!isNaN(Number(derivationPath)))
         derivationPath = `m/44'/6767'/${derivationPath}'/0'/0'`
 
-      const ledgerSigner = await CantonLedgerSigner.create(derivationPath, party)
+      const ledgerSigner = await CantonLedgerSigner.create(derivationPath, party, logger)
       logger?.info(`Ledger connected for Canton party: ${party}, derivationPath: ${derivationPath}`)
       return { party, signer: ledgerSigner }
     }

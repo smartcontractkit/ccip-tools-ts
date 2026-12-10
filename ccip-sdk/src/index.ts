@@ -127,6 +127,7 @@ export {
   getDataBytes,
   getSourceTokenFromExtraData,
   isCantonPartyId,
+  isPrintableAscii,
   isSupportedTxHash,
   jsonParse,
   jsonStringify,
@@ -178,6 +179,7 @@ export type {
   TransactionSigner,
   UnsignedCantonTx,
 } from './canton/index.ts'
+export type { CantonRpcProvider } from './canton/types.ts'
 export { CantonJsonRpcProvider, parsePartyId } from './canton/index.ts'
 export {
   type CantonOperationalDefaults,

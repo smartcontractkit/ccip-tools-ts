@@ -603,7 +603,7 @@ describe('EVM Integration Tests', { skip, timeout: 180_000 }, () => {
       )
     })
 
-    it('should return FINALITY_FAST=1 and no rate limits for v2.0 router without token', async () => {
+    it('should report the CCV-allowed FINALITY_FAST and no rate limits for v2.0 router without token', async () => {
       assert.ok(baseSepChain, 'base-sepolia chain should be initialized')
 
       const features = await baseSepChain.getLaneFeatures({
@@ -612,9 +612,9 @@ describe('EVM Integration Tests', { skip, timeout: 180_000 }, () => {
       })
 
       assert.equal(
-        features[LaneFeature.FINALITY_FAST],
-        1,
-        'v2.0 lane without token should default to 1 block confirmation',
+        typeof features[LaneFeature.FINALITY_FAST],
+        'number',
+        'v2.0 lane without token should report the CCV-allowed FTF depth',
       )
       assert.equal(
         LaneFeature.RATE_LIMITS in features,

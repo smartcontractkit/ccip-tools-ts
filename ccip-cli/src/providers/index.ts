@@ -1,9 +1,9 @@
 import { existsSync, readFileSync } from 'node:fs'
 import { readFile } from 'node:fs/promises'
 
-import type { CantonRpcProvider } from '@chainlink/ccip-sdk/src/canton/types.ts'
 import {
   type CantonConfig,
+  type CantonRpcProvider,
   type Chain,
   type ChainGetter,
   type ChainTransaction,
