@@ -348,7 +348,7 @@ Canton requires a config file with connection parameters via `--canton-config <p
   "externalEdsUrlsByOwner": {
     "owner::1220...": "https://external-eds.example.com",
     "{party}": "https://eds.example.com/{party}",
-    "*": "https://eds.example.com"
+    "*": ["https://eds-1.example.com", "https://eds-2.example.com"]
   },
   "indexerUrl": "https://indexer.example.com"
 }
@@ -376,6 +376,8 @@ Set `CANTON_CLIENT_ID` and `CANTON_CLIENT_SECRET` env vars for the `clientCreden
 - **Party ID** (e.g. `owner::1220...`): dedicated base URL for that party
 - **`{party}`**: URL template applied to any party without an explicit entry — the `{party}` placeholder is replaced with the resolved party, for URLs that embed the party (e.g. `https://eds.example.com/{party}`)
 - **`*`**: plain fallback used when the party cannot be determined (e.g. an opaque hashed instance address)
+
+An `externalEdsUrlsByOwner` value may also be a list of URLs in failover order: a request that hits a network error, a 10s timeout or a 5xx response is retried on the next URL (4xx responses are returned as is). Built-in testnet defaults already fail over across the EDS hosts.
 
 > [!NOTE]
 > Token Standard base URLs ship with built-in per-network defaults: parties without an explicit entry resolve to a `{party}`-templated DA Registry URL (e.g. `https://api.utilities.digitalasset.com/api/token-standard/v0/registrars/{party}` on mainnet), so no configuration is needed for DA Registry instruments. Use `externalTokenStandardUrlsByOwner` to override.
