@@ -450,7 +450,9 @@ export function buildPoolCreateArguments(
   // lacks; default it to the standard CCIP holdings label.
   if (p.poolType === 'lockRelease') {
     const labels = p.poolReceiveMetadata ?? { [CIP112_RECEIVER_ID_META_KEY]: CCIP_PUBLIC_LABEL }
-    const releaseLabels = p.poolReleaseMetadata ?? { [CIP112_SENDER_ID_META_KEY]: CCIP_PUBLIC_LABEL }
+    const releaseLabels = p.poolReleaseMetadata ?? {
+      [CIP112_SENDER_ID_META_KEY]: CCIP_PUBLIC_LABEL,
+    }
     return {
       ...args,
       poolReceiveMetadata: { values: labels },
