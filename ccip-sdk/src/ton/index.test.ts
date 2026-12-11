@@ -12,6 +12,8 @@ import {
 } from '@ton/core'
 import type { TonClient } from '@ton/ton'
 
+import type { CCIPAPIClient } from '../api/index.ts'
+import type { ExecuteOpts } from '../chain.ts'
 import { CCIPLogsStreamInconsistentError } from '../errors/index.ts'
 import type { CCIPMessage_V1_6_EVM } from '../evm/messages.ts'
 import { ChainFamily, networkInfo } from '../index.ts'
@@ -94,6 +96,12 @@ describe('TON index unit tests', () => {
 
   const mockNetworkInfo = networkInfo('ton-testnet')
 
+  class TestTONChain extends TONChain {
+    resolve(opts: ExecuteOpts) {
+      return this.resolveExecuteOpts(opts)
+    }
+  }
+
   describe('extra args codec', () => {
     it('should round-trip EVM extra args through TONChain static codec', () => {
       const original = { gasLimit: 400_000n, allowOutOfOrderExecution: true }
@@ -140,6 +148,30 @@ describe('TON index unit tests', () => {
 
       assert.match(encoded, /^0xb5ee9c72/)
       assert.deepEqual(decoded, { ...original, _tag: 'SuiExtraArgsV1' })
+    })
+  })
+
+  describe('resolveExecuteOpts', () => {
+    it('accepts a friendly OffRamp when the API returns its raw equivalent', async () => {
+      const raw = TON_OFFRAMP_ADDRESS_TEST
+      const friendly = Address.parseRaw(raw).toString()
+      const apiClient = {
+        getExecutionInput: mock.fn(async () => ({
+          offRamp: raw,
+          message: { messageId: baseExecReport.message.messageId, tokenAmounts: [] },
+        })),
+      }
+      const chain = new TestTONChain({} as unknown as TonClient, mockNetworkInfo, {
+        apiClient: apiClient as unknown as CCIPAPIClient,
+      })
+      const explicit = {
+        offRamp: friendly,
+        input: { message: { messageId: baseExecReport.message.messageId, tokenAmounts: [] } },
+        gasLimit: 0,
+      } as unknown as ExecuteOpts
+
+      const resolved = await chain.resolve(explicit)
+      assert.equal(resolved.offRamp, raw)
     })
   })
 

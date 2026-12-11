@@ -11,6 +11,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - SDK (EVM): CCIP 2.0 `getVerifications` rebuilds CommitteeVerifier `ccvData` from current signers across all sources, so messages signed before a signer removal can execute
 - CLI: `token` takes `--wallet` (`-w`) and reads the address from it; without `--holder` and `--wallet`, it uses the wallet from env vars. The output `holder` is the address in its standard form
 - CLI: a Ledger wallet waits up to 2 minutes for the device to be connected and unlocked, and opens the network's app on the device, instead of failing
+- Solana: make cleanup opt-in, restrict it to validated OffRamps, and verify accounts before signing
 - Canton SDK, CLI: `externalEdsUrlsByOwner` accepts a list of URLs per key, tried in order: a network error, a 10s timeout or a 5xx response fails over to the next URL. Testnet defaults now fail over across `eds`, `eds-external-1` and `eds-external-2`
 
 ## [1.18.1] - 2026-12-01

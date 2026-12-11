@@ -1765,13 +1765,19 @@ export class SolanaChain extends Chain<typeof ChainFamily.Solana> {
    * CCIP 2.0 messages are executed through `execute_v2`, which is permissionless: the wallet only
    * signs and pays for it. Execution inputs too large for a transaction are written to an
    * execution inputs buffer first, which a retry picks up from if the execution fails.
+   *
+   * A successful execution closes its buffer. It doesn't look for leftovers of earlier attempts,
+   * nor close a lookup table it created: see {@link SolanaChain.cleanUpBuffers}.
    * @throws {@link CCIPWalletInvalidError} if wallet is not a valid Solana wallet
    * @throws {@link CCIPPartialTransactionSubmissionError} if a transaction fails after earlier
    *   ones (e.g. buffering) confirmed, and no retry strategy is left
    */
   async execute(
     opts: Parameters<Chain['execute']>[0] & {
-      // when cleaning leftover LookUp Tables, wait deactivation grace period (~513 slots) then close ALT
+      /**
+       * @deprecated No effect: `execute` no longer cleans up lookup tables. Pass it to
+       * {@link SolanaChain.cleanUpBuffers} instead.
+       */
       waitDeactivation?: boolean
       clearLeftoverAccounts?: boolean
     },
@@ -1825,11 +1831,6 @@ export class SolanaChain extends Chain<typeof ChainFamily.Solana> {
       }
     }
 
-    try {
-      await this.cleanUpBuffers(opts)
-    } catch (err) {
-      this.logger.warn('Error while trying to clean up buffers:', err)
-    }
     const tx = await this.getTransaction(hash)
     return this.getExecutionReceiptInTx(tx)
   }
@@ -1996,15 +1997,27 @@ export class SolanaChain extends Chain<typeof ChainFamily.Solana> {
   }
 
   /**
-   * Clean up and recycle buffers and address lookup tables owned by wallet
+   * Clean up and recycle buffers and address lookup tables owned by wallet, e.g. left by aborted
+   * or failed executions. Scans the wallet's recent history (its last up to 1000 transactions,
+   * fetched one by one), so it can take long on a rate-limited RPC; `execute` doesn't call it.
+   * Buffer cleanup is restricted to `allowedOffRamps`. An empty list permits lookup-table cleanup
+   * only, but active tables are not deactivated without a trusted OffRamp. Historical transactions
+   * must be successful and signed by the wallet. Buffer accounts must
+   * also have the expected program owner and layout before a close instruction is signed.
    * @param opts - cleanUp options
    *   - wallet - wallet instance to sign txs
+   *   - allowedOffRamps - trusted OffRamp program addresses whose buffers may be closed
    *   - waitDeactivation - Whether to wait for lookup table deactivation cool down period
    *       (513 slots) to pass before closing; by default, we deactivate (if needed) and move on, to
    *       close other ready ALTs
    * @throws {@link CCIPWalletInvalidError} if wallet is not a valid Solana wallet
+   * @throws {@link CCIPArgumentInvalidError} if `allowedOffRamps` is missing
    */
-  async cleanUpBuffers(opts: { wallet: unknown; waitDeactivation?: boolean }): Promise<void> {
+  async cleanUpBuffers(opts: {
+    wallet: unknown
+    allowedOffRamps: readonly string[]
+    waitDeactivation?: boolean
+  }): Promise<void> {
     const wallet = opts.wallet
     if (!isWallet(wallet)) throw new CCIPWalletInvalidError(util.inspect(wallet))
     await cleanUpBuffers(this, wallet, opts)

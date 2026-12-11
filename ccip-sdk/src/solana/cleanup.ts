@@ -7,14 +7,16 @@ import {
   PublicKey,
   SystemProgram,
 } from '@solana/web3.js'
-import { dataSlice, hexlify } from 'ethers'
+import { hexlify } from 'ethers'
 import { memoize } from 'micro-memoize'
 
+import { CCIPArgumentInvalidError } from '../errors/index.ts'
 import type { WithLogger } from '../types.ts'
 import { sleep } from '../utils.ts'
-import { newProgram } from './coder.ts'
+import { newProgram, sizedCoder } from './coder.ts'
 import { BUFFER_EXECUTION_INPUTS_DISCRIMINATOR, closeExecutionInputsBufferIx } from './exec-v2.ts'
 import { IDL as CCIP_OFFRAMP_IDL } from './idl/1.6.0/CCIP_OFFRAMP.ts'
+import { IDL as CCIP_OFFRAMP_V2_IDL } from './idl/2.0.0/CCIP_OFFRAMP.ts'
 import type { Wallet } from './types.ts'
 import {
   getExecutionInputsBufferPda,
@@ -23,20 +25,40 @@ import {
 } from './utils.ts'
 import type { SolanaChain } from './index.ts'
 
+const offrampV2Coder = sizedCoder(CCIP_OFFRAMP_V2_IDL)
+const V1_BUFFER_INSTRUCTION_DISCRIMINATOR = Buffer.from('23cafcdc0252bd1720000000', 'hex')
+
+function hasExactBytesLength(data: Buffer, lengthOffset: number): boolean {
+  return (
+    data.length >= lengthOffset + 4 &&
+    data.readUInt32LE(lengthOffset) === data.length - lengthOffset - 4
+  )
+}
+
 /**
  * Clean up and recycle buffers and Address Lookup Tables owned by wallet.
  * @param ctx - Context object containing the Solana connection instance and logger.
  * @param wallet - Wallet instance to sign txs.
- * @param opts - Optional parameters. Set `waitDeactivation` to wait for lookup table deactivation
- *   cool down period (513 slots) to pass before closing; by default, we deactivate (if needed)
- *   and leave close to be done in the future.
+ * @param opts - Cleanup parameters. `allowedOffRamps` restricts buffer cleanup to trusted programs;
+ *   an empty list permits lookup-table cleanup only. Set `waitDeactivation` to wait for lookup table
+ *   deactivation cool down period (513 slots) to pass before closing; by default, we deactivate
+ *   (if needed) and leave close to be done in the future.
  */
 export async function cleanUpBuffers(
   ctx: { connection: Connection; getLogs: SolanaChain['getLogs'] } & WithLogger,
   wallet: Wallet,
-  opts?: { waitDeactivation?: boolean },
+  opts: { waitDeactivation?: boolean; allowedOffRamps: readonly string[] },
 ): Promise<void> {
   const { connection, logger = console } = ctx
+  if (!Array.isArray(opts.allowedOffRamps)) {
+    throw new CCIPArgumentInvalidError(
+      'allowedOffRamps',
+      'must be an array of trusted OffRamp addresses; use [] for lookup-table-only cleanup',
+    )
+  }
+  const allowedOffRamps = new Set(
+    opts.allowedOffRamps.map((offramp) => new PublicKey(offramp).toBase58()),
+  )
   logger.debug(
     'Starting cleaning up buffers and lookup tables for account',
     wallet.publicKey.toString(),
@@ -67,7 +89,7 @@ export async function cleanUpBuffers(
     while (!sig) {
       const delta = deactivationSlot + 513 - (await getCurrentSlot())
       if (delta > 0) {
-        if (!opts?.waitDeactivation) {
+        if (!opts.waitDeactivation) {
           logger.warn(
             'Skipping: lookup table',
             altAddr,
@@ -107,7 +129,13 @@ export async function cleanUpBuffers(
   }
 
   // closes a buffer through `close`, unless it was seen before or is already closed
-  const closeBuffer = async (bufferId: Buffer, buffer: PublicKey, close: () => Promise<string>) => {
+  const closeBuffer = async (
+    bufferId: Buffer,
+    buffer: PublicKey,
+    offramp: PublicKey,
+    isValid: (data: Buffer) => boolean,
+    close: () => Promise<string>,
+  ) => {
     if (seenAccs.has(buffer.toBase58())) return
     seenAccs.add(buffer.toBase58())
 
@@ -123,6 +151,20 @@ export async function cleanUpBuffers(
       return
     }
     try {
+      if (!accInfo.owner.equals(offramp) || !isValid(accInfo.data)) {
+        logger.warn(
+          'Skipping buffer with unexpected owner, layout, authority, or ID',
+          hexlify(bufferId),
+          'at',
+          buffer.toBase58(),
+        )
+        return
+      }
+    } catch (err) {
+      logger.warn('Skipping invalid bufferId', hexlify(bufferId), 'at', buffer.toBase58(), err)
+      return
+    }
+    try {
       const sig = await close()
       logger.info('🗑️  Closed bufferId', hexlify(bufferId), 'at', buffer.toBase58(), ': tx =>', sig)
     } catch (err) {
@@ -135,65 +177,138 @@ export async function cleanUpBuffers(
     address: wallet.publicKey.toBase58(),
     startBlock: 0,
     topics: [
-      'Instruction: BufferExecutionReport',
-      'Instruction: BufferExecutionInputs',
+      ...(allowedOffRamps.size
+        ? ['Instruction: BufferExecutionReport', 'Instruction: BufferExecutionInputs']
+        : []),
       'Instruction: CreateLookupTable',
       'Instruction: DeactivateLookupTable',
     ],
-    programs: true,
+    programs: [...allowedOffRamps, AddressLookupTableProgram.programId.toBase58()],
   })) {
     const tx = log.tx
+    if (!tx || tx.error != null || tx.tx.meta?.err != null) {
+      logger.debug('Skipping unavailable or failed transaction', log.transactionHash)
+      continue
+    }
+    const message = tx.tx.transaction.message
+    if (
+      !message.staticAccountKeys
+        .slice(0, message.header.numRequiredSignatures)
+        .some((key) => key.equals(wallet.publicKey))
+    ) {
+      logger.debug('Skipping transaction not signed by wallet', log.transactionHash)
+      continue
+    }
+    const accountKeys = (() => {
+      try {
+        return message.getAccountKeys({
+          accountKeysFromLookups: tx.tx.meta?.loadedAddresses,
+        })
+      } catch {
+        return null
+      }
+    })()
+    if (!accountKeys) {
+      logger.debug('Skipping transaction with unresolved account keys', log.transactionHash)
+      continue
+    }
+    const accountKey = (index?: number) => {
+      if (index == null) return
+      try {
+        return accountKeys.get(index)
+      } catch {
+        return
+      }
+    }
+    const bufferCandidates = (
+      offramp: PublicKey,
+      idOffset: number,
+      discriminator: Buffer,
+      deriveBuffer: (bufferId: Buffer) => PublicKey,
+    ) =>
+      message.compiledInstructions.flatMap(({ programIdIndex, accountKeyIndexes, data }) => {
+        const instructionData = Buffer.from(data)
+        if (
+          !accountKey(programIdIndex)?.equals(offramp) ||
+          instructionData.length < idOffset + 32 ||
+          !discriminator.equals(instructionData.subarray(0, idOffset))
+        )
+          return []
+        const bufferId = Buffer.from(instructionData.subarray(idOffset, idOffset + 32))
+        const buffer = deriveBuffer(bufferId)
+        if (
+          !accountKey(accountKeyIndexes[0])?.equals(buffer) ||
+          !accountKey(accountKeyIndexes[2])?.equals(wallet.publicKey)
+        )
+          return []
+        return [{ bufferId, buffer }]
+      })
     switch (log.data) {
       case 'Instruction: BufferExecutionReport': {
-        const bufferIds = tx!.tx.transaction.message.compiledInstructions
-          .filter(
-            // method discriminant plus 4B first param bytearray length of 32B=0x20 (bufferId)
-            ({ data }) => dataSlice(data, 0, 8 + 4) === '0x23cafcdc0252bd1720000000',
-          )
-          .map(({ data }) => Buffer.from(data.subarray(8 + 4, 8 + 4 + 32)))
+        if (!allowedOffRamps.has(log.address)) continue
+        const offramp = new PublicKey(log.address)
+        const offrampProgram = newProgram(
+          CCIP_OFFRAMP_IDL,
+          offramp,
+          new AnchorProvider(connection, wallet as AnchorWallet, { commitment: 'confirmed' }),
+        )
+        const candidates = bufferCandidates(
+          offramp,
+          8 + 4,
+          V1_BUFFER_INSTRUCTION_DISCRIMINATOR,
+          (bufferId) => getExecutionReportBufferPda(offramp, bufferId, wallet.publicKey),
+        )
 
-        for (const bufferId of bufferIds) {
-          const offrampProgram = newProgram(
-            CCIP_OFFRAMP_IDL,
-            new PublicKey(log.address),
-            new AnchorProvider(connection, wallet as AnchorWallet, { commitment: 'confirmed' }),
-          )
-
-          const executionReportBuffer = getExecutionReportBufferPda(
-            offrampProgram.programId,
+        for (const { bufferId, buffer: executionReportBuffer } of candidates) {
+          await closeBuffer(
             bufferId,
-            wallet.publicKey,
-          )
-          await closeBuffer(bufferId, executionReportBuffer, () =>
-            offrampProgram.methods
-              .closeExecutionReportBuffer(bufferId)
-              .accounts({
-                executionReportBuffer,
-                config: PublicKey.findProgramAddressSync(
-                  [Buffer.from('config')],
-                  offrampProgram.programId,
-                )[0],
-                authority: wallet.publicKey,
-                systemProgram: SystemProgram.programId,
-              })
-              .rpc(),
+            executionReportBuffer,
+            offramp,
+            (data) => {
+              offrampProgram.coder.accounts.decode('executionReportBuffer', data)
+              return hasExactBytesLength(data, 8 + 1 + 8 + 1 + 4)
+            },
+            () =>
+              offrampProgram.methods
+                .closeExecutionReportBuffer(bufferId)
+                .accounts({
+                  executionReportBuffer,
+                  config: PublicKey.findProgramAddressSync([Buffer.from('config')], offramp)[0],
+                  authority: wallet.publicKey,
+                  systemProgram: SystemProgram.programId,
+                })
+                .rpc(),
           )
         }
         break
       }
       case 'Instruction: BufferExecutionInputs': {
+        if (!allowedOffRamps.has(log.address)) continue
         // CCIP 2.0 buffers: the bufferId is the first param, a fixed 32B array
         const offramp = new PublicKey(log.address)
-        const bufferIds = tx!.tx.transaction.message.compiledInstructions
-          .filter(({ data }) =>
-            BUFFER_EXECUTION_INPUTS_DISCRIMINATOR.equals(Buffer.from(data.subarray(0, 8))),
-          )
-          .map(({ data }) => Buffer.from(data.subarray(8, 8 + 32)))
+        const candidates = bufferCandidates(
+          offramp,
+          8,
+          BUFFER_EXECUTION_INPUTS_DISCRIMINATOR,
+          (bufferId) => getExecutionInputsBufferPda(offramp, bufferId, wallet.publicKey),
+        )
 
-        for (const bufferId of bufferIds) {
+        for (const { bufferId, buffer } of candidates) {
           await closeBuffer(
             bufferId,
-            getExecutionInputsBufferPda(offramp, bufferId, wallet.publicKey),
+            buffer,
+            offramp,
+            (data) => {
+              const decoded = offrampV2Coder.accounts.decode<{
+                bufferId: number[]
+                authority: PublicKey
+              }>('buffer', data)
+              return (
+                decoded.authority.equals(wallet.publicKey) &&
+                Buffer.from(decoded.bufferId).equals(bufferId) &&
+                hasExactBytesLength(data, 8 + 1 + 1 + 32 + 32 + 8 + 1 + 4)
+              )
+            },
             async () =>
               (
                 await simulateAndSendTxs(ctx, wallet, {
@@ -206,43 +321,64 @@ export async function cleanUpBuffers(
       }
       case 'Instruction: DeactivateLookupTable':
       case 'Instruction: CreateLookupTable': {
-        const lookupTable = tx!.tx.transaction.message.staticAccountKeys[1]!
-        if (seenAccs.has(lookupTable.toBase58())) continue
-        seenAccs.add(lookupTable.toBase58())
+        if (log.address !== AddressLookupTableProgram.programId.toBase58()) continue
+        const instructionType = log.data === 'Instruction: CreateLookupTable' ? 0 : 3
+        const lookupTables = message.compiledInstructions.flatMap(
+          ({ programIdIndex, accountKeyIndexes, data }) => {
+            const instructionData = Buffer.from(data)
+            if (
+              !accountKey(programIdIndex)?.equals(AddressLookupTableProgram.programId) ||
+              instructionData.length < 4 ||
+              instructionData.readUInt32LE(0) !== instructionType ||
+              !accountKey(accountKeyIndexes[1])?.equals(wallet.publicKey)
+            )
+              return []
+            const lookupTable = accountKey(accountKeyIndexes[0])
+            return lookupTable ? [lookupTable] : []
+          },
+        )
+        for (const lookupTable of lookupTables) {
+          if (seenAccs.has(lookupTable.toBase58())) continue
+          seenAccs.add(lookupTable.toBase58())
 
-        const info = await connection.getAddressLookupTable(lookupTable)
-        if (!info.value) {
-          alreadyClosed++ // assume we're done when we hit Nth closed ALT; maybe add an option to keep going?
-          logger.debug('Lookup table', lookupTable.toBase58(), 'already closed')
-        } else if (info.value.state.authority?.toBase58() !== wallet.publicKey.toBase58()) {
-          logger.debug(
-            'Lookup table',
-            lookupTable.toBase58(),
-            'not owned by us, but by',
-            info.value.state.authority?.toBase58(),
-          )
-        } else if (info.value.state.deactivationSlot < BigInt(2) ** BigInt(63)) {
-          // non-deactivated have deactivationSlot=MAX_UINT64
-          pendingPromises.push(closeAlt(lookupTable, Number(info.value.state.deactivationSlot)))
-        } else if (
-          (info.value.state.addresses.length >= 18 &&
-            info.value.state.addresses[6]!.equals(wallet.publicKey)) ||
-          isExecuteV2LookupTable(info.value.state.addresses, wallet.publicKey)
-        ) {
-          // the conditions above match for ALTs created for ccip manualExec (or execute_v2)
-          const deactivateIx = AddressLookupTableProgram.deactivateLookupTable({
-            authority: wallet.publicKey,
-            lookupTable: lookupTable,
-          })
-
-          try {
-            const { hash: sig } = await simulateAndSendTxs(ctx, wallet, {
-              instructions: [deactivateIx],
+          const info = await connection.getAddressLookupTable(lookupTable)
+          if (!info.value) {
+            alreadyClosed++ // assume we're done when we hit Nth closed ALT; maybe add an option to keep going?
+            logger.debug('Lookup table', lookupTable.toBase58(), 'already closed')
+          } else if (info.value.state.authority?.toBase58() !== wallet.publicKey.toBase58()) {
+            logger.debug(
+              'Lookup table',
+              lookupTable.toBase58(),
+              'not owned by us, but by',
+              info.value.state.authority?.toBase58(),
+            )
+          } else if (info.value.state.deactivationSlot < BigInt(2) ** BigInt(63)) {
+            // non-deactivated have deactivationSlot=MAX_UINT64
+            pendingPromises.push(closeAlt(lookupTable, Number(info.value.state.deactivationSlot)))
+          } else if (
+            allowedOffRamps.size > 0 &&
+            info.value.state.addresses[4] &&
+            allowedOffRamps.has(info.value.state.addresses[4].toBase58()) &&
+            ((info.value.state.addresses.length >= 18 &&
+              info.value.state.addresses[6]!.equals(wallet.publicKey)) ||
+              isExecuteV2LookupTable(info.value.state.addresses, wallet.publicKey))
+          ) {
+            // Active tables must match both a CCIP layout and a trusted OffRamp. Deactivated tables
+            // are closed above only after their onchain authority matches the wallet.
+            const deactivateIx = AddressLookupTableProgram.deactivateLookupTable({
+              authority: wallet.publicKey,
+              lookupTable: lookupTable,
             })
-            logger.info('⤵️  Deactivated lookup table', lookupTable.toBase58(), ': tx =>', sig)
-            pendingPromises.push(closeAlt(lookupTable, await getCurrentSlot()))
-          } catch (err) {
-            logger.warn('Failed to deactivate lookup table', lookupTable.toBase58(), err)
+
+            try {
+              const { hash: sig } = await simulateAndSendTxs(ctx, wallet, {
+                instructions: [deactivateIx],
+              })
+              logger.info('⤵️  Deactivated lookup table', lookupTable.toBase58(), ': tx =>', sig)
+              pendingPromises.push(closeAlt(lookupTable, await getCurrentSlot()))
+            } catch (err) {
+              logger.warn('Failed to deactivate lookup table', lookupTable.toBase58(), err)
+            }
           }
         }
         break // case
