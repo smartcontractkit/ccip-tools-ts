@@ -12,6 +12,7 @@ import {
 } from '@chainlink/ccip-sdk/src/index.ts'
 import { AbiCoder, makeError } from 'ethers'
 
+import type { Ctx } from './types.ts'
 import {
   formatCCIPError,
   formatDisplayAddress,
@@ -21,6 +22,7 @@ import {
   formatUIMultiplier,
   parseTokenAmounts,
   prettyFormat,
+  prettyTable,
   yieldResolved,
 } from './utils.ts'
 
@@ -173,6 +175,44 @@ describe('pretty display formatters', () => {
       ),
       '5uVS6SjKKrvP6khfA9hiRk68pwuNVjZXCJQNxwwp1MXs9cozT3q8dkfAhPPKcGheiBqbKnfZaf8yznxJ7pvrLgMM',
     )
+  })
+})
+
+describe('prettyTable', () => {
+  const collectTables = () => {
+    const tables: Record<string, unknown>[] = []
+    const ctx = {
+      abort: new AbortController().signal,
+      output: {
+        write() {},
+        table: (data: unknown) => tables.push(data as Record<string, unknown>),
+      },
+      logger: { debug() {}, info() {}, warn() {}, error() {} },
+    } as Ctx
+    return { ctx, tables }
+  }
+
+  it('wraps a long unbroken value that follows text on the same line', () => {
+    const columns = process.env.COLUMNS
+    process.env.COLUMNS = '120' // maxWidth = 108
+    try {
+      const { ctx, tables } = collectTables()
+      const payload = 'PT data from Polygon WITH A MUCH BIGGER PAYLOAD: ' + '1'.repeat(250)
+
+      prettyTable.call(ctx, { data: payload })
+
+      assert.equal(tables.length, 1)
+      const lines = Object.values(tables[0]!).map(String)
+      assert.ok(lines.length > 1, 'the payload is split into several rows')
+      assert.ok(
+        lines.every((line) => line.length <= 108),
+        `every row fits the column width: ${lines.map((line) => line.length).join(',')}`,
+      )
+      assert.equal(lines.join('').match(/1/g)?.length, 250)
+    } finally {
+      if (columns === undefined) delete process.env.COLUMNS
+      else process.env.COLUMNS = columns
+    }
   })
 })
 

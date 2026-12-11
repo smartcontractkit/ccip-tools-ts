@@ -1,6 +1,6 @@
 {
   "name": "@chainlink/ccip-tools-ts",
-  "version": "1.18.0",
+  "version": "1.18.1",
   "description": "CLI and library to interact with CCIP",
   "author": "Chainlink devs",
   "license": "MIT",
@@ -14,6 +14,7 @@
   "scripts": {
     "test": "npm run clean:coverage && c8 node --test --test-concurrency=8 \"ccip-sdk/src/**/*.test.ts\" \"ccip-cli/src/**/*.test.ts\"",
     "test:unit": "npm run clean:coverage && c8 node --test \"ccip-sdk/src/**/!(*integration|*e2e|*fork).test.ts\" \"ccip-cli/src/**/!(*integration|*e2e|*fork).test.ts\"",
+    "test:live": "node --test --test-force-exit --test-concurrency=8 \"ccip-sdk/src/**/@(*integration|*e2e|*fork).test.ts\" \"ccip-cli/src/**/@(*integration|*e2e|*fork).test.ts\"",
     "lint": "npm run lint --workspaces && npm run generate:lint",
     "lint:fix": "npm run lint:fix --workspaces && npm run generate",
     "typecheck": "npm run typecheck --workspaces",
@@ -29,11 +30,11 @@
     "@chainlink/contracts-ccip": "2.0.0",
     "@types/node": "26.6.6",
     "@typescript/native": "npm:typescript@7.0.2",
-    "brace-expansion": "5.0.12",
+    "brace-expansion": "5.0.13",
     "c8": "^12.0.0",
-    "oxfmt": "0.78.0",
-    "oxlint": "1.93.0",
-    "oxlint-tsgolint": "7.0.2006",
+    "oxfmt": "0.79.0",
+    "oxlint": "1.94.0",
+    "oxlint-tsgolint": "7.0.2008",
     "typescript": "npm:@typescript/typescript6@6.0.2",
     "yaml": "2.9.1"
   },
@@ -42,16 +43,17 @@
     "postman-collection": {
       "@faker-js/faker": "file:../../scripts/vendor/faker-postman-stub"
     },
-    "tar": "^7.5.22",
+    "tar": "8.0.2",
     "@ledgerhq/hw-app-canton": {
       "protobufjs": "^8.8.1"
     },
     "@ledgerhq/hw-transport": "6.37.0",
     "@arbitrum/nitro-contracts": {
+      "patch-package": "8.0.1",
       "@openzeppelin/contracts": "4.9.6",
       "@openzeppelin/contracts-upgradeable": "4.9.6"
     },
-    "postcss": "8.5.32",
+    "postcss": "8.5.33",
     "uuid": "^11.1.1",
     "yaml@1": "^1.10.3",
     "serialize-javascript": "7.1.4",
@@ -59,14 +61,13 @@
     "openapi-to-postmanv2": {
       "js-yaml": "^4.3.2"
     },
-    "ws@8": "^8.21.0",
-    "tmp": "^0.2.7",
-    "jayson": "^5.0.0",
-    "tinypool": "^2.2.0",
-    "postcss-selector-parser": "7.1.7",
+    "ws@8": "8.23.0",
+    "websocket-driver": "0.8.2",
+    "jayson": "5.0.0",
+    "tinypool": "2.2.0",
     "test-exclude": {
-      "glob": "14.0.2",
-      "minimatch": "11.0.1"
+      "glob": "14.0.6",
+      "minimatch": "11.0.9"
     },
     "@ton/ton": {
       "zod": "4.6.7"
@@ -74,14 +75,18 @@
   },
   "allowScripts": {
     "@trufflesuite/bigint-buffer@1.1.10": true,
-    "bufferutil@4.1.0": true,
-    "core-js@3.50.0": true,
     "esbuild@0.28.2": true,
     "keccak@3.0.4": true,
     "node-hid@2.1.2": true,
     "postman-code-generators@2.1.1": true,
     "usb@2.9.0": true,
-    "utf-8-validate@6.0.6": true,
-    "@parcel/watcher@2.6.0": true
+    "@parcel/watcher@2.6.0": true,
+    "bufferutil@4.2.0": true,
+    "core-js@3.51.0": true,
+    "utf-8-validate@6.1.0": true,
+    "utf-8-validate@5.0.10": true,
+    "@arbitrum/nitro-contracts@3.0.0": true,
+    "protobufjs@8.8.1": true,
+    "protobufjs@7.6.6": true
   }
 }

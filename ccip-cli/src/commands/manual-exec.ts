@@ -22,12 +22,13 @@
 import {
   type CCIPRequest,
   type Chain,
+  type SolanaChain,
   CCIPAPIClient,
   CCIPDestSimulationUnavailableError,
   CCIPInteractiveRequiredError,
   CCIPMessageIdNotFoundError,
   CCIPTransactionNotFoundError,
-  SolanaChain,
+  ChainFamily,
   discoverOffRamp,
   estimateReceiveExecution,
   isSupportedTxHash,
@@ -217,6 +218,9 @@ async function manualExec(
   }
 
   const dest = await getChain(request.lane.destChainSelector)
+  // `--no-estimate-gas-limit` is preprocessed to `-100`: skip estimation, like `send`
+  if (!argv.onlyEstimate && argv.estimateGasLimit != null && argv.estimateGasLimit <= -100)
+    argv.estimateGasLimit = undefined
   // `--estimate-gas-limit` requires source
   if (argv.estimateGasLimit != null && !source)
     source = await getChain(request.lane.sourceChainSelector)
@@ -276,6 +280,19 @@ async function manualExec(
           '< original gasLimit =',
           origLimit,
           '. Leaving unchanged.',
+        )
+      } else if (
+        dest.network.family === ChainFamily.Solana &&
+        'ccipReceiveGasLimit' in request.message
+      ) {
+        // a 2.0 message to Solana signs its receiver budget, and the OffRamp has no override for it
+        logger.warn(
+          'Estimated receiver computeUnits =',
+          estimated,
+          ...(argv.estimateGasLimit ? ['+', argv.estimateGasLimit, '% =', withBuffer] : []),
+          '> signed ccipReceiveGasLimit =',
+          origLimit,
+          ". Advisory only: a CCIP 2.0 message to Solana can't override its signed receiver budget; --tx-gas-limit sets the execute transaction's compute budget, not the receiver's.",
         )
       } else {
         if (argv.format !== Format.json)
@@ -350,10 +367,10 @@ async function manualExec(
   }
 
   if (argv.clearLeftoverAccounts) {
-    if (dest instanceof SolanaChain) {
+    if (dest.network.family === ChainFamily.Solana) {
       // after a success only: a failed execution's buffer is picked up by a retry
       logger.info('Scanning recent transactions for leftover buffers and lookup tables…')
-      await dest
+      await (dest as SolanaChain)
         .cleanUpBuffers({ wallet })
         .catch((err: unknown) => logger.warn('Error while cleaning up leftover accounts:', err))
     } else {

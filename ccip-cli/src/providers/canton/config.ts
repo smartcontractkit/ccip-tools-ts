@@ -1,7 +1,11 @@
 import { existsSync, readFileSync } from 'node:fs'
 
-import type { CantonRpcProvider } from '@chainlink/ccip-sdk/src/canton/types.ts'
-import type { CantonAuthConfig, CantonConfig, Logger } from '@chainlink/ccip-sdk/src/index.ts'
+import type {
+  CantonAuthConfig,
+  CantonConfig,
+  CantonRpcProvider,
+  Logger,
+} from '@chainlink/ccip-sdk/src/index.ts'
 
 /**
  * A Canton config as loaded from the CLI's JSON file.

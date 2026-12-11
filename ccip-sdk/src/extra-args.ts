@@ -278,6 +278,40 @@ export function decodeFinalityAllowed(finality: number | BytesLike): FinalityAll
 }
 
 /**
+ * Combines two allowed finality configs into the strictest config both accept.
+ *
+ * A finality depth of zero on either side disables non-zero depths; otherwise the larger
+ * depth wins. Safe finality stays allowed only when both sides allow it. An absent side
+ * does not constrain the other.
+ *
+ * @param a - First allowed finality config.
+ * @param b - Second allowed finality config.
+ * @returns The combined config; keys are present only when allowed.
+ */
+export function intersectFinalityAllowed(
+  a: Partial<FinalityAllowed> | undefined,
+  b: Partial<FinalityAllowed> | undefined,
+): Partial<FinalityAllowed> {
+  if (a == null) return b ?? {}
+  if (b == null) return a
+  const depthA = a.finalityDepth
+  const depthB = b.finalityDepth
+  const finalityDepth =
+    depthA == null
+      ? depthB
+      : depthB == null
+        ? depthA
+        : depthA === 0 || depthB === 0
+          ? 0
+          : Math.max(depthA, depthB)
+  const finalitySafe = a.finalitySafe === true && b.finalitySafe === true
+  return {
+    ...(finalityDepth != null && { finalityDepth }),
+    ...(finalitySafe && { finalitySafe: true }),
+  }
+}
+
+/**
  * Decodes requested finality from uint32, ensuring it is compatible with allowed finality.
  */
 export function decodeFinalityRequested(finality: number | BytesLike): FinalityRequested {

@@ -11,38 +11,35 @@ on:
   pull_request: {}
 
 concurrency:
-  # This workflow's live-network suites make a run long, so a rapid push
-  # sequence otherwise leaves several full runs racing each other for the same
-  # rate-limited RPC endpoints. Supersede per ref, but only for pull requests:
-  # runs on main gate the publish workflow and should finish.
+  # Cancel older PR runs so they do not compete for the same RPC endpoints.
   group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  # Bind the node_modules cache key to the Node major for native modules.
+  NODE_VERSION: '24'
 
 jobs:
   build-and-test:
     runs-on: ubuntu-latest
-
-    env:
-      # Single source for the Node major the cache key binds to: native modules
-      # in the cached node_modules (node-hid, keccak, bigint-buffer) are built
-      # for one NODE_MODULE_VERSION, so a Node major change must invalidate the
-      # cache or restored builds crash on ABI mismatch.
-      NODE_VERSION: '24'
+    timeout-minutes: 15
 
     outputs:
       # Whether the test step produced output (false when the build failed
       # before tests ran, e.g. on lint) — gates the coverage-comment job's
       # artifact download, which cannot succeed when the artifact is absent.
-      tests-ran: ${{ steps.redact.outputs.tests-ran }}
+      tests-ran: ${{ steps.report-files.outputs.tests-ran }}
       # True when lint failed (tests never ran); gates the artifact download
       # alongside tests-ran, since the lint output is part of the artifact.
-      lint-failed: ${{ steps.redact.outputs.lint-failed }}
+      lint-failed: ${{ steps.report-files.outputs.lint-failed }}
 
     steps:
-      - name: Check out repository
+      - &checkout
+        name: Check out repository
         uses: actions/checkout@v7.0.1
 
-      - name: Set up Node.js
+      - &setup-node
+        name: Set up Node.js
         uses: actions/setup-node@v7.0.0
         with:
           node-version: ${{ env.NODE_VERSION }}
@@ -51,30 +48,12 @@ jobs:
       # node-hid (pulled transitively by the Ledger deps) ships no prebuilt
       # binary for node 24 on ubuntu-latest, so npm ci compiles it from source
       # and fails without libusb ("libusb.h: No such file or directory").
-      - name: Install node-hid build dependencies
+      - &install-native-deps
+        name: Install node-hid build dependencies
         run: sudo apt-get update && sudo apt-get install -y libusb-1.0-0-dev libudev-dev
 
-      # Older foundry-toolchain pins ran foundryup via `bash` and broke when it became
-      # a compiled binary ("cannot execute binary file"); v1.9.1 executes it directly
-      # and pins the foundryup installer internally, so no vendor script is piped here.
-      - name: Install Foundry (anvil for fork tests)
-        uses: foundry-rs/foundry-toolchain@908c540300062bd5a7e473851cdb4282204cee09 # v1.9.1
-
-      - name: Verify anvil is available
-        run: anvil --version
-
-      # >= 1.5.0 forks as Agave 4.x (solana-core 4.1.2) and accepts version-1
-      # transactions, which the SDK sends when a tx exceeds the v0 packet limit
-      # v1.7.0 fixes RPC worker/datasource deadlocks that stall transaction confirmation.
-      - name: Install Surfpool v1.7.0 (for SVM fork tests)
-        run: |
-          curl -sSL https://github.com/solana-foundation/surfpool/releases/download/v1.7.0/surfpool-linux-x64.tar.gz \
-            | tar xz -C /usr/local/bin
-
-      - name: Verify surfpool is available
-        run: surfpool --version
-
-      - name: Cache node_modules
+      - &cache-node-modules
+        name: Cache node_modules
         id: node-modules
         uses: actions/cache@v6.1.0
         with:
@@ -98,7 +77,8 @@ jobs:
             ccip-api-ref/node_modules
           key: node-modules-v2-${{ runner.os }}-node${{ env.NODE_VERSION }}-${{ hashFiles('package-lock.json') }}
 
-      - name: Install dependencies and build
+      - &install-and-build
+        name: Install dependencies and build
         run: |
           set -o pipefail
           # --no-audit/--no-fund skip the registry round-trips; neither affects
@@ -131,64 +111,18 @@ jobs:
           # Note: CJS resolution warnings are expected for ESM-only packages
           npx @arethetypeswrong/cli --pack . --profile esm-only || true
 
-      - name: Run tests with coverage
-        env:
-          # Blocks that need multiple locks acquire them together. Allow a block to
-          # wait through transient RPC stalls in the suites ahead of it.
-          NETWORK_LOCK_TIMEOUT_MS: '1800000'
-          # Node buffers test file output. Log measured durations instead of relying
-          # on Actions timestamps to distinguish lock waits and slow RPC probes.
-          NETWORK_TEST_TIMINGS: '1'
-          # RPC endpoints per network, one secret each; a value may hold
-          # several endpoints for the same network, comma-separated. Unset
-          # secrets resolve to the keyless public defaults hard-coded in the
-          # suites — set one when a keyed or faster endpoint is wanted (e.g.
-          # RPC_TON_TESTNET with a toncenter key: CI's shared egress IP
-          # exhausts toncenter's keyless per-IP budget, and the TON suites'
-          # backoff ladders turn that throttling into wall time). Values are
-          # masked in the job log by Actions, and the suites redact endpoint
-          # URLs from all debug/error output; before the coverage-summary
-          # artifact is uploaded, every RPC_* secret value is stripped from it
-          # (Actions masking does not apply to downloaded artifacts, nor to
-          # PR comments created via the API — both are built from this file).
-          RPC_SEPOLIA: ${{ secrets.RPC_SEPOLIA }}
-          RPC_BASE_SEPOLIA: ${{ secrets.RPC_BASE_SEPOLIA }}
-          RPC_ARBITRUM_SEPOLIA: ${{ secrets.RPC_ARBITRUM_SEPOLIA }}
-          RPC_OPTIMISM_SEPOLIA: ${{ secrets.RPC_OPTIMISM_SEPOLIA }}
-          RPC_FUJI: ${{ secrets.RPC_FUJI }}
-          RPC_BSC_TESTNET: ${{ secrets.RPC_BSC_TESTNET }}
-          RPC_APTOS_TESTNET: ${{ secrets.RPC_APTOS_TESTNET }}
-          RPC_SOLANA_DEVNET: ${{ secrets.RPC_SOLANA_DEVNET }}
-          RPC_TON_TESTNET: ${{ secrets.RPC_TON_TESTNET }}
-          RPC_SUI_TESTNET: ${{ secrets.RPC_SUI_TESTNET }}
-          RPC_HEDERA_TESTNET: ${{ secrets.RPC_HEDERA_TESTNET }}
-          RPC_ROBINHOOD_TESTNET: ${{ secrets.RPC_ROBINHOOD_TESTNET }}
-          RPC_ETHEREUM_MAINNET: ${{ secrets.RPC_ETHEREUM_MAINNET }}
-          RPC_BASE_MAINNET: ${{ secrets.RPC_BASE_MAINNET }}
-          RPC_POLYGON_MAINNET: ${{ secrets.RPC_POLYGON_MAINNET }}
-          RPC_GNOSIS_MAINNET: ${{ secrets.RPC_GNOSIS_MAINNET }}
-          RPC_MONAD_MAINNET: ${{ secrets.RPC_MONAD_MAINNET }}
-          RPC_ARBITRUM_MAINNET: ${{ secrets.RPC_ARBITRUM_MAINNET }}
+      - name: Run unit tests with coverage
+        timeout-minutes: 5
         run: |
           set -o pipefail
-          npm test 2>&1 | tee coverage-summary.txt
+          npm run test:unit 2>&1 | tee coverage-summary.txt
 
-      - name: Redact RPC secrets from report files
+      - name: Detect report files
         if: always()
-        id: redact
+        id: report-files
         run: |
-          # The coverage-summary artifact now carries the FULL node --test
-          # output: the coverage-comment job builds the PR comment from it
-          # (failure details and counters included, not just the c8 table).
-          # Actions' secret masking applies to the job-log view only — never
-          # to artifacts, nor to comments created via the API — so every
-          # RPC_* secret value (and each comma-separated endpoint inside it)
-          # is replaced with a placeholder before the files leave the runner.
-          # The coverage-summary file is absent when the build failed before
-          # tests ran (lint, npm ci, build); the lint step's teed output is
-          # then what feeds the PR comment instead. The outputs tell the
-          # coverage-comment job which artifact files to expect, so its
-          # download step never runs against a missing artifact.
+          # The coverage comment uses unit test output or, if lint failed, lint output.
+          # Live test logs stay in the live job. They can contain RPC credentials.
           if [ -f coverage-summary.txt ]; then
             echo "tests-ran=true" >> "$GITHUB_OUTPUT"
             rm -f lint-output.txt # tests ran: lint output is green noise
@@ -198,19 +132,7 @@ jobs:
               echo "lint-failed=true" >> "$GITHUB_OUTPUT"
             fi
           fi
-          node -e '
-            const fs = require("node:fs");
-            const secrets = Object.entries(process.env)
-              .flatMap(([key, value]) => (key.startsWith("RPC_") && value ? value.split(",") : []))
-              .map((endpoint) => endpoint.trim())
-              .filter(Boolean);
-            for (const file of ["coverage-summary.txt", "lint-output.txt"]) {
-              if (!fs.existsSync(file)) continue;
-              let content = fs.readFileSync(file, "utf8");
-              for (const secret of secrets) content = content.replaceAll(secret, "[redacted-rpc]");
-              fs.writeFileSync(file, content);
-            }
-          '
+
 
       - name: Upload coverage report
         if: "always() && hashFiles('.coverage/**') != ''"
@@ -235,11 +157,82 @@ jobs:
           if-no-files-found: ignore
 
       - name: Smoke test cli
-        run: npx $PWD/ccip-cli --help
+        timeout-minutes: 2
+        # Run the built binary directly. npx adds npm resolution and network work
+        # here, which can wait indefinitely on a runner; the build step above
+        # already produced ccip-cli/dist/index.js.
+        run: node $PWD/ccip-cli/dist/index.js --help
+
+  live-network-tests:
+    runs-on: ubuntu-latest
+    # Provider outages must not fail the required build-and-test check.
+    continue-on-error: true
+    timeout-minutes: 25
+    steps:
+      - *checkout
+      - *setup-node
+      - *install-native-deps
+      - *cache-node-modules
+      - *install-and-build
+
+      - name: Install Foundry (anvil for fork tests)
+        uses: foundry-rs/foundry-toolchain@908c540300062bd5a7e473851cdb4282204cee09 # v1.9.1
+
+      - name: Verify anvil is available
+        run: anvil --version
+
+      # v1.7.0 fixes RPC worker and datasource deadlocks in fork tests.
+      - name: Install Surfpool v1.7.0 (for SVM fork tests)
+        run: |
+          set -o pipefail
+          curl -fsSL https://github.com/solana-foundation/surfpool/releases/download/v1.7.0/surfpool-linux-x64.tar.gz \
+            | tar xz -C /usr/local/bin
+
+      - name: Verify surfpool is available
+        run: surfpool --version
+
+      - name: Run live integration, e2e, and fork tests
+        timeout-minutes: 20
+        env:
+          NETWORK_LOCK_TIMEOUT_MS: '600000'
+          NETWORK_TEST_TIMINGS: '1'
+          # Empty secrets use public defaults. Values can contain several endpoints.
+          RPC_SEPOLIA: ${{ secrets.RPC_SEPOLIA }}
+          RPC_BASE_SEPOLIA: ${{ secrets.RPC_BASE_SEPOLIA }}
+          RPC_ARBITRUM_SEPOLIA: ${{ secrets.RPC_ARBITRUM_SEPOLIA }}
+          RPC_OPTIMISM_SEPOLIA: ${{ secrets.RPC_OPTIMISM_SEPOLIA }}
+          RPC_FUJI: ${{ secrets.RPC_FUJI }}
+          RPC_BSC_TESTNET: ${{ secrets.RPC_BSC_TESTNET }}
+          RPC_APTOS_TESTNET: ${{ secrets.RPC_APTOS_TESTNET }}
+          RPC_SOLANA_DEVNET: ${{ secrets.RPC_SOLANA_DEVNET }}
+          RPC_TON_TESTNET: ${{ secrets.RPC_TON_TESTNET }}
+          RPC_SUI_TESTNET: ${{ secrets.RPC_SUI_TESTNET }}
+          RPC_HEDERA_TESTNET: ${{ secrets.RPC_HEDERA_TESTNET }}
+          RPC_ROBINHOOD_TESTNET: ${{ secrets.RPC_ROBINHOOD_TESTNET }}
+          RPC_ETHEREUM_MAINNET: ${{ secrets.RPC_ETHEREUM_MAINNET }}
+          RPC_BASE_MAINNET: ${{ secrets.RPC_BASE_MAINNET }}
+          RPC_POLYGON_MAINNET: ${{ secrets.RPC_POLYGON_MAINNET }}
+          RPC_GNOSIS_MAINNET: ${{ secrets.RPC_GNOSIS_MAINNET }}
+          RPC_MONAD_MAINNET: ${{ secrets.RPC_MONAD_MAINNET }}
+          RPC_ARBITRUM_MAINNET: ${{ secrets.RPC_ARBITRUM_MAINNET }}
+          RPC_BSC_MAINNET: ${{ secrets.RPC_BSC_MAINNET }}
+        run: |
+          # Actions masks the full secret. Also mask each URL in comma-separated secrets.
+          node -e '
+            for (const [key, value] of Object.entries(process.env)) {
+              if (!key.startsWith("RPC_")) continue;
+              for (const raw of value.split(",")) {
+                const url = raw.trim();
+                if (url) console.log("::add-mask::" + url.replaceAll("%", "%25").replaceAll("\r", "%0D").replaceAll("\n", "%0A"));
+              }
+            }
+          '
+          npm run test:live
 
   coverage-comment:
     needs: build-and-test
     runs-on: ubuntu-latest
+    timeout-minutes: 5
 
     # This job needs to be able to comment on PRs
     permissions:
@@ -359,7 +352,7 @@ jobs:
               headline = '⚠️ **Build failed before any test produced output.**';
             }
 
-            let body = `${MARKER}\n## CI Test Report\n\n${headline}\n`;
+            let body = `${MARKER}\n## CI Unit Test Report\n\n${headline}\n`;
 
             if (lintOutput) {
               // Keep the comment readable; the full log stays in the job log.

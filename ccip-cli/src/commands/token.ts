@@ -5,6 +5,7 @@
 
 import {
   type ChainStatic,
+  CCIPArgumentInvalidError,
   jsonStringify,
   networkInfo,
   toUIAmount,
@@ -13,7 +14,7 @@ import { formatUnits } from 'ethers'
 import type { Argv } from 'yargs'
 
 import type { GlobalOpts } from '../index.ts'
-import { fetchChainsFromRpcs } from '../providers/index.ts'
+import { fetchChainsFromRpcs, loadChainWallet } from '../providers/index.ts'
 import { type Ctx, Format } from './types.ts'
 import {
   formatDisplayAddress,
@@ -43,8 +44,13 @@ export const builder = (yargs: Argv) =>
     .option('holder', {
       alias: 'H',
       type: 'string',
-      demandOption: true,
-      describe: 'Wallet address to query balance for',
+      describe: 'Address to query balance for (default: address of the wallet)',
+    })
+    .option('wallet', {
+      alias: 'w',
+      type: 'string',
+      describe:
+        'Wallet to read the address from, without --holder: ledger[:index], foundry:<name>, hardhat:<name>, key file, or private key (default: wallet from env vars)',
     })
     .option('token', {
       alias: 't',
@@ -62,6 +68,7 @@ export const builder = (yargs: Argv) =>
         'ccip-cli token -n solana-devnet -H EPUjBP3Xf76K1VKsDSc6GupBWE8uykNksCLJgXZn87CB',
         'Query native SOL balance',
       ],
+      ['ccip-cli token -n ethereum-mainnet --wallet ledger', 'Query native ETH balance of Ledger'],
     ])
 
 /**
@@ -85,10 +92,19 @@ async function queryTokenBalance(ctx: Ctx, argv: Parameters<typeof handler>[0]) 
   const getChain = fetchChainsFromRpcs(ctx, argv)
   const chain = await getChain(networkName)
 
-  const balance = await chain.getBalance({
-    holder: argv.holder,
-    token: argv.token,
-  })
+  const [holder] = argv.holder
+    ? [(chain.constructor as ChainStatic).getAddress(argv.holder)]
+    : await loadChainWallet(chain, argv, ctx.logger).catch((err: unknown) => {
+        // loadChainWallet also sets argv.wallet from the env vars: still unset, there is no wallet
+        if (argv.wallet) throw err
+        throw new CCIPArgumentInvalidError(
+          'holder',
+          'give --holder or --wallet, or set a wallet in env vars',
+          { cause: err as Error },
+        )
+      })
+
+  const balance = await chain.getBalance({ holder, token: argv.token })
 
   // Get token info for formatting (only for tokens, not native)
   let tokenInfo
@@ -116,7 +132,7 @@ async function queryTokenBalance(ctx: Ctx, argv: Parameters<typeof handler>[0]) 
         jsonStringify(
           {
             network: networkName,
-            holder: argv.holder,
+            holder,
             token: tokenLabel,
             balance: balance.toString(),
             formatted,
@@ -141,7 +157,7 @@ async function queryTokenBalance(ctx: Ctx, argv: Parameters<typeof handler>[0]) 
     default:
       prettyTable.call(ctx, {
         network: networkName,
-        holder: formatDisplayAddress(argv.holder, network.family),
+        holder: formatDisplayAddress(holder, network.family),
         token: argv.token ? formatDisplayAddress(argv.token, network.family) : tokenLabel,
         balance,
         formatted,

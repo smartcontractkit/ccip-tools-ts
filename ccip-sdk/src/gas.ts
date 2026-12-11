@@ -13,7 +13,7 @@ import {
 import type { CCIPMessage_V2_0 } from './evm/messages.ts'
 import { discoverOffRamp } from './execution.ts'
 import type { FinalityRequested } from './extra-args.ts'
-import { networkInfo } from './networks.ts'
+import { ChainFamily, networkInfo } from './networks.ts'
 import { buildMessageForDest } from './requests.ts'
 import type { CCIPMessage_V1_6_Solana } from './solana/types.ts'
 import {
@@ -23,6 +23,7 @@ import {
   CCIPVersion,
 } from './types.ts'
 import {
+  getAddressBytes,
   getDataBytes,
   getSourceDecimalsFromExtraData,
   resolveTokenDecimals,
@@ -38,12 +39,24 @@ export type EstimateMessageInput = Simplify<
     Partial<
       Pick<
         CCIPMessage_V2_0,
-        'messageId' | 'sender' | 'onRampAddress' | 'offRampAddress' | 'finality'
+        | 'messageId'
+        | 'sender'
+        | 'onRampAddress'
+        | 'offRampAddress'
+        | 'finality'
+        | 'destBlob'
+        | 'ccipReceiveGasLimit'
       >
     > &
     Partial<
       Pick<CCIPMessage_V1_6_Solana, 'tokenReceiver' | 'accounts' | 'accountIsWritableBitmap'>
     > & {
+      /** Legacy V2 receiver gas limit of a pre-send message (decoded messages carry it top-level). */
+      gasLimit?: number | bigint
+      /** Solana receiver compute units of a pre-send message. */
+      computeUnits?: number | bigint
+      /** Legacy V2 out-of-order execution flag of a pre-send message. */
+      allowOutOfOrderExecution?: boolean
       /**
        * optional tokenAmounts; `amount` with either source `token` (as in MessageInput) or
        * `{ sourceTokenAddress?, sourcePoolAddress, destTokenAddress }` (as in v1.5..v2.0 tokenAmounts)
@@ -69,6 +82,12 @@ export type EstimateMessageInput = Simplify<
        */
       tokenArgs?: string
       /**
+       * Message-level `GenericExtraArgsV3.executorArgs` of a message not sent yet: its
+       * destination-specific args, which the OnRamp signs as the message's `destBlob` (to Solana,
+       * an `SVMExecutorArgsV1` with the receiver's accounts and how to deliver its tokens).
+       */
+      executorArgs?: string
+      /**
        * Offchain token data (CCTP attestations, bridge proofs), index-aligned with
        * `tokenAmounts`. Only exists post-send — fetch with `source.getOffchainTokenData(request)`
        * when estimating for an already-sent message (e.g. manual execution); enables the
@@ -77,6 +96,16 @@ export type EstimateMessageInput = Simplify<
       offchainTokenData?: readonly OffchainTokenData[]
     }
 >
+
+/** An address-ish value is set when it's non-empty and not all zeros (the OnRamp's rule). */
+function isNonZeroAddress(value: string | undefined): value is string {
+  if (!value) return false
+  try {
+    return getAddressBytes(value).some((b) => b !== 0)
+  } catch {
+    return true // not an encoding we can decode: let the dest family validate it
+  }
+}
 
 /**
  * OffRamp of the OnRamp's default lane, for a message not sent yet (no message shape to give the
@@ -405,11 +434,40 @@ export async function estimateReceiveExecution({
     }),
   )
   const destTokenAmounts = resolvedTokenAmounts.map(({ dest }) => dest)
+  // the token receiver: the caller's (pre-send extraArgs, or a 1.6 message's), else the one a 2.0
+  // message signs in its token transfers, which the dest-denominated tokenAmounts above drop.
+  // `buildMessageForDest` reads it from `extraArgs` only; without it, a family with a separate
+  // token receiver (Solana, Sui) rejects tokens + data, or moves `receiver` to `tokenReceiver`
+  const tokenReceiver = [
+    message.tokenReceiver,
+    ...(message.tokenAmounts ?? []).map((ta) => ('tokenReceiver' in ta ? ta.tokenReceiver : '')),
+  ].find(isNonZeroAddress)
+  // Pre-send estimate inputs carry the extra args flat; buildMessageForDest needs them nested.
+  const gasLimit = message.gasLimit ?? message.ccipReceiveGasLimit
+  const estimateExtraArgs = {
+    ...(gasLimit != null && { gasLimit: BigInt(gasLimit) }),
+    ...(message.computeUnits != null &&
+      dest.network.family === ChainFamily.Solana && {
+        computeUnits: BigInt(message.computeUnits),
+      }),
+    ...(message.allowOutOfOrderExecution != null && {
+      allowOutOfOrderExecution: message.allowOutOfOrderExecution,
+    }),
+    ...(tokenReceiver && { tokenReceiver }),
+  }
   // one resolution pass, two payloads: the check consumes the source-pool-reported shape
   // (source-denominated post-fee amount + pool destPoolData, or the emitted fields verbatim),
   // while the gas estimate keeps the dest-denominated tokenAmounts `buildMessageForDest` shaped
   const baseMessage = {
-    ...buildMessageForDest({ ...message, tokenAmounts: destTokenAmounts }, dest.network.family),
+    ...buildMessageForDest(
+      {
+        ...message,
+        tokenAmounts: destTokenAmounts,
+        ...(Object.keys(estimateExtraArgs).length && { extraArgs: estimateExtraArgs }),
+      },
+      dest.network.family,
+    ),
+    ...(tokenReceiver && { tokenReceiver }),
     messageId: message.messageId ?? hexlify(randomBytes(32)),
     sourceChainSelector: source.network.chainSelector,
   }

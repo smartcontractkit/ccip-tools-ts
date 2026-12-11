@@ -257,6 +257,16 @@ export function leToBigInt(data: BytesLike | readonly number[]): bigint {
 export function toLeArray(value: BigNumberish, width?: Numeric): Uint8Array {
   return toBeArray(value, width).reverse()
 }
+
+/**
+ * Checks whether every byte is printable ASCII, from space through tilde.
+ * @param bytes - Bytes to check.
+ * @returns True if every byte is printable ASCII.
+ */
+export function isPrintableAscii(bytes: Uint8Array): boolean {
+  return bytes.every((byte) => 32 <= byte && byte <= 126)
+}
+
 /**
  * Checks if the given data is a valid Base64 encoded string.
  * @param data - Data to check.

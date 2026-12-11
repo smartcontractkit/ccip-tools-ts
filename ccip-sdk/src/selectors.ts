@@ -346,6 +346,12 @@ const SELECTORS: Selectors = {
     network_type: 'TESTNET',
     family: 'EVM',
   },
+  '312': {
+    selector: 17975710984556125607n,
+    name: 'zksync-testnet',
+    network_type: 'TESTNET',
+    family: 'EVM',
+  },
   '314': {
     selector: 4561443241176882990n,
     name: 'filecoin-mainnet',

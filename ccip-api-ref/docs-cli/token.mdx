@@ -16,7 +16,7 @@ Query native or token balance for an address on any supported chain.
 ## Synopsis
 
 ```bash
-ccip-cli token -n <network> -H <holder> [options]
+ccip-cli token -n <network> [-H <holder> | -w <wallet>] [options]
 ```
 
 ## Description
@@ -30,13 +30,14 @@ The `token` command queries the balance of native tokens (ETH, SOL, APT, etc.) o
 | Option      | Alias | Type   | Description                                                          |
 | ----------- | ----- | ------ | -------------------------------------------------------------------- |
 | `--network` | `-n`  | string | Network chain ID or name (e.g., `ethereum-mainnet`, `solana-devnet`) |
-| `--holder`  | `-H`  | string | Wallet address to query balance for                                  |
 
 ### Optional Options
 
-| Option    | Alias | Type   | Default | Description                                   |
-| --------- | ----- | ------ | ------- | --------------------------------------------- |
-| `--token` | `-t`  | string | -       | Token address (omit for native token balance) |
+| Option     | Alias | Type   | Default               | Description                                                                           |
+| ---------- | ----- | ------ | --------------------- | ------------------------------------------------------------------------------------- |
+| `--holder` | `-H`  | string | address of `--wallet` | Address to query balance for                                                          |
+| `--wallet` | `-w`  | string | wallet from env vars  | Wallet to read the address from, without `--holder` (e.g. `ledger`, or a private key) |
+| `--token`  | `-t`  | string | -                     | Token address (omit for native token balance)                                         |
 
 See [Configuration](/cli/configuration) for global options (`--rpcs`, `--format`, etc.).
 
@@ -51,7 +52,7 @@ Build your `token` command interactively:
 | Field       | Description                                         |
 | ----------- | --------------------------------------------------- |
 | `network`   | Network name                                        |
-| `holder`    | Wallet address queried                              |
+| `holder`    | Address queried, in its standard form               |
 | `token`     | Token symbol (e.g., "USDC") or "native"             |
 | `balance`   | Raw balance in smallest units (wei, lamports, etc.) |
 | `formatted` | Human-readable balance with decimals                |

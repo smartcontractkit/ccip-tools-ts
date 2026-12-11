@@ -1073,4 +1073,66 @@ describe('fetchVerifications against a CCV policy', () => {
       },
     )
   })
+
+  it('lets a validator merge partial blobs from several sources', async () => {
+    const fetchFn = mock.fn((url: string) => {
+      const payload = indexerPayload()
+      payload.results[0]!.verifierResult.ccv_data = url.includes('bad')
+        ? '0xbad0'
+        : url.includes('one')
+          ? '0x01'
+          : '0x02'
+      return Promise.resolve(jsonResponse(payload))
+    })
+    const res = await fetchVerifications(MESSAGE_ID, {
+      indexer: ['https://bad.example', 'https://one.example', 'https://two.example'],
+      apiClient: null,
+      fetch: fetchFn as unknown as typeof globalThis.fetch,
+      policy: { requiredCCVs: [A], optionalCCVs: [], optionalThreshold: 0 },
+      validate: (results) => {
+        const usable = results.filter((r) => r.ccvData !== '0xbad0')
+        return Promise.resolve(
+          usable.length >= 2 ? { ...usable[0]!, ccvData: '0xmerged' } : undefined,
+        )
+      },
+    })
+    assert.equal(res[0]!.ccvData, '0xmerged')
+    assert.equal(fetchFn.mock.callCount(), 3)
+  })
+
+  it('throws a transient error when every source fails validation without watch', async () => {
+    await assert.rejects(
+      fetchVerifications(MESSAGE_ID, {
+        indexer: [INDEXER],
+        apiClient: null,
+        fetch: indexerServing(A) as unknown as typeof globalThis.fetch,
+        policy: { requiredCCVs: [A], optionalCCVs: [], optionalThreshold: 0 },
+        validate: () => Promise.resolve(undefined),
+      }),
+      (err: unknown) => {
+        assert.ok(err instanceof CCIPMessageNotVerifiedYetError)
+        assert.equal(err.isTransient, true)
+        assert.deepEqual(err.context.missingCCVs, [A])
+        return true
+      },
+    )
+  })
+
+  it('validates each distinct blob once and skips known results', async () => {
+    const validated: number[] = []
+    const res = await fetchVerifications(MESSAGE_ID, {
+      indexer: [INDEXER, INDEXER],
+      apiClient: null,
+      fetch: indexerServing(A) as unknown as typeof globalThis.fetch,
+      policy: { requiredCCVs: [A], optionalCCVs: [], optionalThreshold: 0 },
+      known: [{ ccvData: '0x99', destAddress: '0x' + 'ee'.repeat(20), sourceAddress: '' }],
+      validate: (results) => {
+        validated.push(results.length)
+        return Promise.resolve(results[0])
+      },
+    })
+    // the duplicate indexer blob is not validated again; the known result is not validated at all
+    assert.deepEqual(validated, [1])
+    assert.equal(res.length, 2)
+  })
 })

@@ -4,7 +4,11 @@ import type { PickDeep } from 'type-fest'
 import { type LaneLatencyResponse, CCIPAPIClient } from './api/index.ts'
 import type { UnsignedAptosTx } from './aptos/types.ts'
 import type { CantonRpcProvider, UnsignedCantonTx } from './canton/types.ts'
-import { fetchVerifications, getOnchainCommitReport } from './commits.ts'
+import {
+  type FetchVerificationsOpts,
+  fetchVerifications,
+  getOnchainCommitReport,
+} from './commits.ts'
 import {
   CCIPApiClientNotAvailableError,
   CCIPArgumentInvalidError,
@@ -34,6 +38,7 @@ import {
   type SVMExtraArgsV1,
   type SuiExtraArgsV1,
   encodeFinality,
+  intersectFinalityAllowed,
   isFinalityAllowed,
 } from './extra-args.ts'
 import type { EstimateMessageInput, GetRequiredCCVsMessage, GetRequiredCCVsResult } from './gas.ts'
@@ -1939,7 +1944,14 @@ export abstract class Chain<F extends ChainFamily = ChainFamily> {
         if (status.status === 'paused') throw new CCIPTokenTransferPausedError(status, lane)
         throw new CCIPLaneConfigIncompleteError(status.missing, lane)
       }
-      if (!remote.inboundRateLimiterState) continue
+      // a non-default finality consumes the fast bucket; a disabled one falls back to the
+      // default bucket, as the pool does (mirrors the outbound selection in checkSend)
+      const fast = message.finality != null && encodeFinality(message.finality) !== 0
+      const bucket =
+        fast && 'fastInboundRateLimiterState' in remote && remote.fastInboundRateLimiterState
+          ? remote.fastInboundRateLimiterState
+          : remote.inboundRateLimiterState
+      if (!bucket) continue
       // EVM pools debit the inbound bucket in local units only from 1.6.1
       // (TokenPool._validateReleaseOrMint); 1.5.1 and 1.6.0 consume the source-denominated
       // amount. Every other family debits local units at all versions.
@@ -1947,8 +1959,8 @@ export abstract class Chain<F extends ChainFamily = ChainFamily> {
         this.network.family === ChainFamily.EVM && poolVersion != null && poolVersion < '1.6.1'
           ? ta.amount
           : localAmount
-      if (bucketAmount > remote.inboundRateLimiterState.tokens) {
-        throw new CCIPRateLimitExceededError('INBOUND', remote.inboundRateLimiterState, {
+      if (bucketAmount > bucket.tokens) {
+        throw new CCIPRateLimitExceededError('INBOUND', bucket, {
           token,
           amount: bucketAmount,
           tokenPool: tokenPool!,
@@ -2129,7 +2141,8 @@ export abstract class Chain<F extends ChainFamily = ChainFamily> {
         'feeValueJuels' in opts.input.message || // v1.6
         'strict' in opts.input.message) // <=v1.5 with all required fields (API /messages lack some)
     ) {
-      opts_ = opts
+      // a copy: the gasLimit estimated below goes in the returned opts only, not the caller's
+      opts_ = { ...opts }
     } else if (!this.apiClient) {
       throw new CCIPApiClientNotAvailableError()
     } else if (
@@ -2208,6 +2221,20 @@ export abstract class Chain<F extends ChainFamily = ChainFamily> {
         })
         this.logger.debug('Estimated receiver execution:', estimated)
         if (
+          this.network.family === ChainFamily.Solana &&
+          'ccipReceiveGasLimit' in message &&
+          estimated > message.ccipReceiveGasLimit
+        ) {
+          // a 2.0 message to Solana signs its receiver budget, and the OffRamp has no override for
+          // it: `execute` ignores `gasLimit`, so report the shortfall instead of setting one
+          this.logger.warn(
+            'Estimated receiver computeUnits =',
+            estimated,
+            '> signed ccipReceiveGasLimit =',
+            message.ccipReceiveGasLimit,
+            "; a CCIP 2.0 message to Solana can't override its signed receiver budget",
+          )
+        } else if (
           ('gasLimit' in message && estimated > message.gasLimit) ||
           ('ccipReceiveGasLimit' in message && estimated > message.ccipReceiveGasLimit)
         ) {
@@ -2350,6 +2377,7 @@ export abstract class Chain<F extends ChainFamily = ChainFamily> {
    * @param messageId - The message id
    * @param policy - This destination's CCV policy for the message
    * @param opts - The `getVerifications` options
+   * @param validate - Optional per-CCV validation/rebuild callback, rerun as sources arrive
    * @returns The results covering `policy`
    * @throws {@link CCIPMessageNotVerifiedYetError} if the sources can't cover `policy`
    */
@@ -2357,10 +2385,12 @@ export abstract class Chain<F extends ChainFamily = ChainFamily> {
     messageId: string,
     policy: VerificationPolicy,
     opts: Parameters<Chain['getVerifications']>[0],
+    validate?: FetchVerificationsOpts['validate'],
   ): Promise<VerifierResult[]> {
     const getAddress = (address: BytesLike) => (this.constructor as ChainStatic).getAddress(address)
     return fetchVerifications(messageId, {
       policy,
+      validate,
       known: Object.entries(opts.ccvData ?? {}).map(([ccv, data]) => ({
         ccvData: hexlify(getDataBytes(data)),
         destAddress: getAddress(ccv),
@@ -2579,13 +2609,23 @@ export abstract class Chain<F extends ChainFamily = ChainFamily> {
     // can't carry it (partial upgrade) — surfacing it there advertises a capability
     // getFee can't fulfil. Decide once, up front.
     const supportsFastFinality = await this.laneSupportsFastFinality(onRamp, opts.destChainSelector)
+    // The lane's CCVs and default executor are the baseline: the pool must not advertise a
+    // finality any lane participant disallows.
+    const laneFinality = supportsFastFinality
+      ? await this.getLaneFinality?.(onRamp, opts.destChainSelector)
+      : undefined
 
     const result: Partial<LaneFeatures> = {}
 
-    // default FTF value for V2_0+ lanes if no token/pool or pool doesn't specify
+    // Default FTF value for V2_0+ lanes if no lane participant exposes a finality config.
     if (supportsFastFinality) {
-      result[LaneFeature.FINALITY_FAST] = 1
-      result[LaneFeature.FINALITY_SAFE] = true
+      if (laneFinality?.finalityDepth != null) {
+        result[LaneFeature.FINALITY_FAST] = laneFinality.finalityDepth
+        if (laneFinality.finalitySafe) result[LaneFeature.FINALITY_SAFE] = true
+      } else {
+        result[LaneFeature.FINALITY_FAST] = 1
+        result[LaneFeature.FINALITY_SAFE] = true
+      }
     }
 
     if (opts.token) {
@@ -2598,16 +2638,24 @@ export abstract class Chain<F extends ChainFamily = ChainFamily> {
         // lanes FINALITY_FAST stays undefined ("pre-v2.0 / not supported").
         let fastRateLimitsApply = false
         if (supportsFastFinality) {
-          const { finalityDepth, finalitySafe } = await this.getTokenPoolFinality(
+          const poolFinality = await this.getTokenPoolFinality(
             tokenPool,
             opts.destChainSelector,
             opts.token,
           )
-          if (finalityDepth != null) result[LaneFeature.FINALITY_FAST] = finalityDepth
-          else delete result[LaneFeature.FINALITY_FAST]
-          if (finalitySafe) result[LaneFeature.FINALITY_SAFE] = true
-          else delete result[LaneFeature.FINALITY_SAFE]
-          fastRateLimitsApply = Boolean(finalityDepth || finalitySafe)
+          // A pool without a finality config (pre-v2.0) cannot carry FTF/FCR.
+          if (poolFinality.finalityDepth == null) {
+            delete result[LaneFeature.FINALITY_FAST]
+            delete result[LaneFeature.FINALITY_SAFE]
+          } else {
+            const finality = intersectFinalityAllowed(laneFinality, poolFinality)
+            if (finality.finalityDepth != null)
+              result[LaneFeature.FINALITY_FAST] = finality.finalityDepth
+            else delete result[LaneFeature.FINALITY_FAST]
+            if (finality.finalitySafe) result[LaneFeature.FINALITY_SAFE] = true
+            else delete result[LaneFeature.FINALITY_SAFE]
+            fastRateLimitsApply = Boolean(finality.finalityDepth || finality.finalitySafe)
+          }
         }
 
         const remote = await this.getTokenPoolRemote(tokenPool, opts.destChainSelector, {
@@ -2644,6 +2692,21 @@ export abstract class Chain<F extends ChainFamily = ChainFamily> {
     const [, version] = await this.typeAndVersion(onRamp)
     return version >= CCIPVersion.V2_0
   }
+
+  /**
+   * Finality the lane's CCVs and default executor allow, for {@link Chain.getLaneFeatures}.
+   *
+   * Families that expose these lane finality configs implement this member.
+   *
+   * @param onRamp - OnRamp of the lane.
+   * @param destChainSelector - Destination chain selector of the lane.
+   * @returns The combined allowed finality of the lane's participants, or undefined when the
+   *   family does not expose one (the pool config then stands alone).
+   */
+  protected getLaneFinality?(
+    onRamp: string,
+    destChainSelector: bigint,
+  ): Promise<Partial<FinalityAllowed> | undefined>
 
   /**
    * Finality a token pool allows for transfers on a lane, for {@link Chain.getLaneFeatures}.

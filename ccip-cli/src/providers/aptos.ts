@@ -17,8 +17,9 @@ import {
   CCIPInteractiveRequiredError,
 } from '@chainlink/ccip-sdk/src/index.ts'
 import AptosLedger from '@ledgerhq/hw-app-aptos/lib/Aptos'
-import HIDTransport from '@ledgerhq/hw-transport-node-hid/lib/TransportNodeHid'
 import { type BytesLike, getBytes, hexlify } from 'ethers'
+
+import { openLedgerApp } from './ledger.ts'
 
 /**
  * A LedgerSigner object represents a signer for a private key on a Ledger hardware wallet.
@@ -52,10 +53,11 @@ export class AptosLedgerSigner /*implements AptosAsyncAccount*/ {
   /**
    * Creates a new AptosLedgerSigner instance.
    * @param derivationPath - BIP44 derivation path.
+   * @param logger - Optional logger (falls back to console).
    * @returns A new AptosLedgerSigner instance.
    */
-  static async create(derivationPath: string) {
-    const transport = await HIDTransport.default.create()
+  static async create(derivationPath: string, logger: Logger = console) {
+    const transport = await openLedgerApp('Aptos', logger)
     const client = new AptosLedger.default(transport)
     const { publicKey } = await client.getAddress(derivationPath)
     return new AptosLedgerSigner(client, derivationPath, publicKey)
@@ -116,7 +118,7 @@ export async function loadAptosWallet(
     let derivationPath = walletOpt.split(':')[1]
     if (!derivationPath) derivationPath = "m/44'/637'/0'/0'/0'"
     else if (!isNaN(Number(derivationPath))) derivationPath = `m/44'/637'/${derivationPath}'/0'/0'`
-    const signer = await AptosLedgerSigner.create(derivationPath)
+    const signer = await AptosLedgerSigner.create(derivationPath, logger)
     logger.info(
       'Ledger connected:',
       signer.accountAddress.toStringLong(),

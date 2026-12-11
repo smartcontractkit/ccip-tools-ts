@@ -103,7 +103,9 @@ can:
 Additionally, `--wallet ledger` (or `--wallet "ledger:<derivationPath>"`) can be used to connect to
 a Ledger USB device. The derivation path defaults to Ledger Live derivations on each supported
 network, and passing an index selects an account of this derivation:
-E.g. `--wallet ledger:1` uses derivation `m/44'/60'/1'/0/0` for EVM accounts
+E.g. `--wallet ledger:1` uses derivation `m/44'/60'/1'/0/0` for EVM accounts.
+The CLI waits up to 2 minutes for you to connect and unlock the device, and opens the network's
+Ledger app (e.g. Ethereum, Solana) when another app or the dashboard is open.
 
 ## Chain names and selectors
 
@@ -313,6 +315,10 @@ exec callback. Tokens gas limit override estimation is not supported for estimat
 `--force-lookup-table` creates a lookup table for all the accounts used in the message, to fit in
 the transaction.
 
+A CCIP 2.0 message signs its receiver's compute budget, and the Solana OffRamp has no override for
+it: `--estimate-gas-limit` only reports the estimate, and warns if it exceeds the signed budget.
+`--tx-gas-limit` sets the execute transaction's compute budget, not the receiver's.
+
 If a solana message fails serialization, it's recommended to try with buffer first, then with lookup
 table. The former gets auto-cleared upon successful execution, while the latter is deactivated, and
 needs a grace period (~513 slots) to be closed.
@@ -476,7 +482,7 @@ ccip-cli get-supported-tokens -n ethereum-mainnet -a 0xTokenPoolAddress
 ### `token`
 
 ```sh
-ccip-cli token --network <network> --holder <address> [--token <token>]
+ccip-cli token --network <network> [--holder <address|wallet>] [--token <token>]
 ```
 
 Query native or token balance for an address.
@@ -486,13 +492,14 @@ Query native or token balance for an address.
 | Option      | Alias | Description                                                      |
 | ----------- | ----- | ---------------------------------------------------------------- |
 | `--network` | `-n`  | Network: chainId or name (e.g., ethereum-mainnet, solana-devnet) |
-| `--holder`  | `-H`  | Wallet address to query balance for                              |
 
 **Optional:**
 
-| Option    | Alias | Description                                   |
-| --------- | ----- | --------------------------------------------- |
-| `--token` | `-t`  | Token address (omit for native token balance) |
+| Option     | Alias | Description                                                                                    |
+| ---------- | ----- | ---------------------------------------------------------------------------------------------- |
+| `--holder` | `-H`  | Address to query (default: address of the wallet)                                              |
+| `--wallet` | `-w`  | [Wallet](#wallet) to read the address from, without `--holder` (default: wallet from env vars) |
+| `--token`  | `-t`  | Token address (omit for native token balance)                                                  |
 
 #### Examples
 
@@ -505,6 +512,9 @@ ccip-cli token -n ethereum-mainnet -H 0x1234...abcd -t 0xA0b86991c6218b36c1d19D4
 
 # Solana native SOL balance
 ccip-cli token -n solana-devnet -H EPUjBP3Xf76K1VKsDSc6GupBWE8uykNksCLJgXZn87CB
+
+# Native ETH balance of the first Ledger account
+ccip-cli token -n ethereum-mainnet --wallet ledger
 ```
 
 ### `lane-latency`

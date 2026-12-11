@@ -12,7 +12,6 @@ import { NetworkType } from '../networks.ts'
 import { type ChainLog, type Lane, CCIPVersion, ExecutionState, MessageStatus } from '../types.ts'
 import {
   type TonIndex,
-  bodyPrefix,
   newestLogRows,
   patientIndexFetch,
   txBlock,
@@ -88,7 +87,13 @@ describe('TON index integration tests (live testnet)', { skip }, () => {
   /** The commit that carried the receipt fixture's message. */
   let commit$: Fixture<{ report: Report }> | undefined
   /** The Success receipt of the newest executed sepolia -> TON message. */
-  let receipt$: Fixture<{ receipt: Receipt }> | undefined
+  let receipt$:
+    | Fixture<{
+        receipt: Receipt
+        offRamp: string
+        request: Awaited<ReturnType<typeof api.getMessageById>>
+      }>
+    | undefined
   /** The OffRamp's newest log, with the one-block scan window that holds it. */
   let recent$: Promise<{ log: ChainLog; startTime: number; endBlock: number }> | undefined
 
@@ -148,39 +153,29 @@ describe('TON index integration tests (live testnet)', { skip }, () => {
         TON_TESTNET_CHAIN_SELECTOR,
         true,
       )
-      const { metadata } = await api.getMessageById(messageId)
+      const request = await api.getMessageById(messageId)
+      const { metadata } = request
       assert.ok(metadata.receiptTransactionHash, `the CCIP API has no receipt for ${messageId}`)
+      assert.ok(metadata.offRamp, `the CCIP API has no OffRamp for ${messageId}`)
       const { log, value: receipt } = await logInTx(metadata.receiptTransactionHash, (log) => {
         const receipt = TONChain.decodeReceipt(log)
         return receipt?.messageId === messageId && receipt.state === ExecutionState.Success
           ? receipt
           : undefined
       })
-      return { log, receipt }
+      return { log, receipt, offRamp: metadata.offRamp, request }
     })())
 
   const commitFixture = () =>
     (commit$ ??= (async () => {
-      const { log: receiptLog, receipt } = await receiptFixture()
-      // The newest rooted sepolia commits up to the execution: one of them carried it.
-      const rows = await newestLogRows(index, await offRampFixture(), {
-        opcode: bodyPrefix.rootedCommitFrom(SEPOLIA_CHAIN_SELECTOR),
-        notAfter: receiptLog.blockTimestamp,
-      })
-      for (const row of rows) {
-        const hash = Buffer.from(row.txHash, 'base64').toString('hex')
-        const tx = await chain.getTransaction(hash)
-        for (const log of tx.logs) {
-          const report = TONChain.decodeCommits(log)?.find(
-            (r) =>
-              r.sourceChainSelector === SEPOLIA_CHAIN_SELECTOR &&
-              r.minSeqNr <= receipt.sequenceNumber &&
-              receipt.sequenceNumber <= r.maxSeqNr,
-          )
-          if (report) return { log, report }
-        }
-      }
-      assert.fail(`no rooted sepolia commit before the execution covers ${receipt.sequenceNumber}`)
+      const { offRamp, request } = await receiptFixture()
+      // The SDK reads the commit through v2, or the index when v2 no longer keeps it.
+      const verifications = await chain.getVerifications({ offRamp, request })
+      assert.ok(
+        'report' in verifications,
+        `the SDK found no commit report for ${request.message.messageId}`,
+      )
+      return { log: verifications.log, report: verifications.report }
     })())
 
   const recentFixture = () =>
@@ -710,8 +705,7 @@ describe('TON index integration tests (live testnet)', { skip }, () => {
 
   describe('getExecutionReceipts', () => {
     it('finds an execution through its commit and through a scan, with the same result', async () => {
-      const offRamp = await offRampFixture()
-      const { log, receipt } = await receiptFixture()
+      const { log, receipt, offRamp } = await receiptFixture()
       const commit = await commitFixture()
       const query = {
         offRamp,

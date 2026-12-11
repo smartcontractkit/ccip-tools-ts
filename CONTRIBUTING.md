@@ -12,6 +12,7 @@ For project overview and architecture, see the [documentation](docs/index.md).
 ```bash
 npm ci           # Install dependencies
 npm run test:unit  # Unit tests only (no network access; integration/e2e/fork excluded)
+npm run test:live # Run integration, e2e, and fork tests only
 npm test         # Run all tests (unit + integration + e2e + fork)
 npm run check   # Lint + typecheck
 ```
@@ -28,7 +29,9 @@ npm run test        # All tests with coverage
 npm run build       # Full build
 ```
 
-CI runs: `npm ci` → `npm run check` → `npm test`
+CI keeps `build-and-test` as the required check. It builds the packages, runs `npm run check`, and reports unit test coverage.
+
+The separate `live-network-tests` job runs integration, e2e, and fork tests. Its failures do not block pull requests. Check that job's log for results. The job has a 25-minute limit. The live test runner exits after tests and hooks finish, even if an RPC socket stays open.
 
 TypeScript 7 provides the `tsc` compiler used by the SDK, CLI, and docs
 typechecks. The root `typescript` alias points to the official TypeScript 6
@@ -161,7 +164,7 @@ Follow these rules when moving fixtures or adding suites:
 
 Each network tag is a directory in a well-known lock root (`<tmpdir>/ccip-tools-ts-network-locks`), created atomically with `fs.mkdir`, so exactly one test process holds a tag at a time. The filesystem is the queue: when a suite finishes, its tags release and the next suite waiting on them starts immediately — there is no batch/round scheduling. Locks auto-release on process exit; crashed holders are detected by pid liveness (or owner-file age) and self-heal on the next acquisition.
 
-Locks are per-machine, so all networked suites must run inside a single CI job/runner. The whole tree runs from one root-level `node --test` invocation over both workspaces' globs (see the `test` script in the root `package.json`) — the locks arbitrate across workspaces exactly as they do within one. That script also raises `--test-concurrency` above the default (`availableParallelism - 1`): on CI's 4-vCPU runners the default would be 3 file slots for the entire tree, and a suite waiting on a lock occupies its slot while it waits, so the extra slots are what let lock-queued suites overlap. Configure via env:
+Locks are per-machine, so all networked suites must run inside a single CI job/runner. The `test:live` script runs both workspaces in one root-level `node --test` invocation — the locks arbitrate across workspaces exactly as they do within one. That script also raises `--test-concurrency` above the default (`availableParallelism - 1`): on CI's 4-vCPU runners the default would be 3 file slots for the entire tree, and a suite waiting on a lock occupies its slot while it waits, so the extra slots are what let lock-queued suites overlap. Configure via env:
 
 | Variable                  | Effect                                                                                   |
 | ------------------------- | ---------------------------------------------------------------------------------------- |
@@ -183,6 +186,7 @@ Suites that would otherwise bind a single endpoint race their candidates with a 
 | `RPC_BSC_TESTNET`                                                                                                                         | BNB Smart Chain testnet |
 | `RPC_APTOS_TESTNET` / `RPC_SOLANA_DEVNET` / `RPC_SUI_TESTNET` / `RPC_TON_TESTNET` / `RPC_HEDERA_TESTNET` / `RPC_ROBINHOOD_TESTNET`        | Non-EVM testnets        |
 | `RPC_ETHEREUM_MAINNET` / `RPC_BASE_MAINNET` / `RPC_POLYGON_MAINNET` / `RPC_GNOSIS_MAINNET` / `RPC_MONAD_MAINNET` / `RPC_ARBITRUM_MAINNET` | Mainnets                |
+| `RPC_BSC_MAINNET`                                                                                                                         | BNB Smart Chain mainnet |
 
 In CI these are wired to GitHub secrets of the same names (see the `Run tests with coverage` step in `.github/workflows/ci.yml`). Unset secrets fall back to the public defaults — set one when a keyed or faster endpoint is wanted: CI runners share an egress IP whose keyless per-IP budgets (toncenter, BlockVision) are exhausted quickly, and the suites’ retry ladders turn that throttling into wall time.
 

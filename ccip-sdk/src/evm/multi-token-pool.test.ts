@@ -12,6 +12,7 @@ import { describe, it } from 'node:test'
 import {
   type Interface,
   type JsonRpcApiProvider,
+  ZeroAddress,
   getAddress,
   makeError,
   zeroPadValue,
@@ -755,6 +756,10 @@ describe('EVMChain multi-token pool send preflight', () => {
         [sel(mttp, 'typeAndVersion')]: mttp.encodeFunctionResult('typeAndVersion', [
           'OnRamp 2.0.0',
         ]),
+        [sel(interfaces.OnRamp_v2_0, 'getDestChainConfig')]:
+          interfaces.OnRamp_v2_0.encodeFunctionResult('getDestChainConfig', [
+            [ROUTER, 0n, 20, false, 0, 0, 0, ZeroAddress, [], [], '0x'],
+          ]),
       },
     }
     const paused = chainWithRegistry(
