@@ -14,6 +14,8 @@ function scripted(...outcomes: Array<number | Error | 'hang'>) {
     const outcome = outcomes[seen.length - 1]
     if (outcome instanceof Error) throw outcome
     if (outcome === 'hang') {
+      // Like a real fetch, reject at once if the signal was aborted before we got here.
+      if (request.signal.aborted) throw request.signal.reason as Error
       return new Promise((_, reject) =>
         request.signal.addEventListener('abort', () => reject(request.signal.reason as Error)),
       )
