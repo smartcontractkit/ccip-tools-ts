@@ -337,6 +337,7 @@ void describe('Chain.checkExecute — FTF bucket selection', () => {
       fastInboundRateLimiterState: FTF,
     })
     assert.equal(await check(chain, [{ amount: 11n * 10n ** 9n }], 'finalized'), true)
+    assert.equal(await check(chain, [{ amount: 11n * 10n ** 9n }], 0), true)
   })
 
   void it('no finality (a 1.6 message) keeps the standard bucket', async () => {
@@ -353,6 +354,18 @@ void describe('Chain.checkExecute — FTF bucket selection', () => {
       fastInboundRateLimiterState: null,
     })
     assert.equal(await check(chain, [{ amount: 11n * 10n ** 9n }], 32), true)
+    await assert.rejects(
+      () => check(chain, [{ amount: STANDARD.tokens + 1n }], 32),
+      CCIPRateLimitExceededError,
+    )
+  })
+
+  void it('checks the FTF bucket even when the standard bucket is disabled', async () => {
+    const { chain } = makeChain({ fastInboundRateLimiterState: FTF })
+    await assert.rejects(
+      () => check(chain, [{ amount: FTF.tokens + 1n }], 32),
+      CCIPRateLimitExceededError,
+    )
   })
 
   void it('a fast request against a full FTF bucket passes', async () => {
