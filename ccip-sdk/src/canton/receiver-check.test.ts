@@ -129,6 +129,34 @@ describe('checkCantonReceiver', () => {
     assert.equal(result.status, 'unknown')
   })
 
+  it('reports a stalled EDS request as unknown after the deadline', async () => {
+    // Mimic fetch: never resolve, but reject with the signal's reason on abort.
+    globalThis.fetch = mock.fn(((input: unknown) => {
+      const signal = input instanceof Request ? input.signal : undefined
+      return new Promise<Response>((_, reject) => {
+        signal?.addEventListener('abort', () => reject(signal.reason), { once: true })
+      })
+    }) as typeof globalThis.fetch)
+
+    const result = await checkCantonReceiver('canton:MainNet', RECEIVER, { timeoutMs: 20 })
+
+    assert.equal(result.status, 'unknown')
+    assert.match((result as { reason?: string }).reason ?? '', /abort|timeout/i)
+  })
+
+  it('reports a 200 without a boolean valid field as unknown', async () => {
+    for (const body of [{}, { valid: 'false' }]) {
+      stubFetch(() => jsonBody(body))
+
+      const result = await checkCantonReceiver('canton:MainNet', RECEIVER)
+
+      assert.deepEqual(result, {
+        status: 'unknown',
+        reason: 'unexpected EDS response: 200 without a boolean `valid` field',
+      })
+    }
+  })
+
   it('sends the receiver party in the request body', async () => {
     const seen = stubFetch((req) => {
       assert.equal(req.url, 'https://eds.ccip.chain.link/ccip/v1/global/message/receiverCheck')

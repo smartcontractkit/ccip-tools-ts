@@ -4,6 +4,9 @@ import { type PartyId, parsePartyId } from './addressCodec.ts'
 import { CAIP2_TO_CHAIN_DEFAULTS } from './chain-defaults.ts'
 import { EdsClientProvider } from './clients/eds/client.ts'
 
+/** Default deadline for the best-effort receiver check EDS request. */
+const DEFAULT_TIMEOUT_MS = 10_000
+
 /** A resolved package reference (name + version) as returned by the receiver check. */
 export type CantonReceiverCheckPackage = {
   name: string
@@ -49,7 +52,9 @@ export type CantonReceiverCheckResult =
  *   id (e.g. `'canton:MainNet'`), or chain name.
  * @param receiver - Receiver's Canton party ID (`hint::1220…`).
  * @param opts - Optional overrides: `edsUrl` (explicit EDS base URL, bypassing the
- *   chain defaults — required for chains without built-in defaults such as localnet).
+ *   chain defaults — required for chains without built-in defaults such as localnet);
+ *   `timeoutMs` (deadline for the EDS request, default 10s — a stalled request
+ *   resolves as `unknown` rather than blocking the send).
  * @returns The check result; see {@link CantonReceiverCheckResult}.
  * @throws {CCIPError} (ADDRESS_INVALID) if `receiver` is not a valid Canton party ID
  * @throws {CCIPError} (CHAIN_NOT_FOUND) if the chain is not in the selector table
@@ -59,7 +64,7 @@ export type CantonReceiverCheckResult =
 export async function checkCantonReceiver(
   destChainSelectorOrId: bigint | string,
   receiver: string,
-  opts?: { edsUrl?: string },
+  opts?: { edsUrl?: string; timeoutMs?: number },
 ): Promise<CantonReceiverCheckResult> {
   const partyId = parsePartyId(receiver)
 
@@ -102,11 +107,14 @@ export async function checkCantonReceiver(
   try {
     const { data, response } = await edsClient.POST('/ccip/v1/global/message/receiverCheck', {
       body: { receiver: partyId },
+      // Deadline so a stalled EDS request rejects into the catch below instead
+      // of blocking the (best-effort) check — and the send — indefinitely.
+      signal: AbortSignal.timeout(opts?.timeoutMs ?? DEFAULT_TIMEOUT_MS),
     })
 
     if (response.status === 404) {
       result = { status: 'not-implemented' }
-    } else if (response.status === 200 && data) {
+    } else if (response.status === 200 && typeof data?.valid === 'boolean') {
       result = data.valid
         ? { status: 'valid', packages: data.packages ?? [] }
         : {
@@ -115,6 +123,13 @@ export async function checkCantonReceiver(
             packages: data.packages,
             reason: data.reason ?? '',
           }
+    } else if (response.status === 200) {
+      // The response body is not runtime-validated: only a boolean `valid` is
+      // trusted as a verdict, so a malformed body stays non-blocking.
+      result = {
+        status: 'unknown',
+        reason: 'unexpected EDS response: 200 without a boolean `valid` field',
+      }
     } else {
       result = { status: 'unknown', reason: `unexpected EDS response: HTTP ${response.status}` }
     }
