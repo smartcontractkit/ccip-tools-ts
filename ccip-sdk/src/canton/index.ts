@@ -236,6 +236,16 @@ const HoldingIdentifier_PkgId = CantonIdentifier.fromString(
 const MAX_TOKEN_INPUT_CIDS = 100
 
 /**
+ * TestNet EDS base URLs in failover order: the public hostname, then each region's own
+ * hostname (us-west-2, us-east-2), so requests still succeed when one region is down.
+ */
+const TESTNET_EDS_URLS = [
+  'https://eds.testnet.ccip.chain.link',
+  'https://eds-external-1.testnet.ccip.chain.link',
+  'https://eds-external-2.testnet.ccip.chain.link',
+] as const
+
+/**
  * Canton chain implementation supporting Canton Ledger networks.
  *
  */
@@ -334,8 +344,11 @@ export class CantonChain extends Chain<typeof ChainFamily.Canton> {
     {
       chainId: string
       ccipPartyId: string
-      /** Party => URL; `'{party}'` key = URL template for any known party, `'*'` = plain fallback. */
-      edsUrls: ReadonlyMap<string, string>
+      /**
+       * Party => URL, or URLs in failover order; `'{party}'` key = URL template for any known
+       * party, `'*'` = plain fallback.
+       */
+      edsUrls: ReadonlyMap<string, string | readonly string[]>
       /** Party => URL; `'{party}'` key = URL template for any known admin, `'*'` = plain fallback. */
       tokenStandardUrls: ReadonlyMap<string, string>
       indexerUrls: ReadonlyArray<string>
@@ -382,13 +395,13 @@ export class CantonChain extends Chain<typeof ChainFamily.Canton> {
         edsUrls: new Map([
           [
             'ccipOwner::1220e382f4e57b0815e6be737006e381e6b7de448e06bd033ece6df498017879f551',
-            'https://eds.testnet.ccip.chain.link',
+            TESTNET_EDS_URLS,
           ],
           [
             'ccvOwner::1220e382f4e57b0815e6be737006e381e6b7de448e06bd033ece6df498017879f551',
-            'https://eds.testnet.ccip.chain.link',
+            TESTNET_EDS_URLS,
           ],
-          ['*', 'https://eds.testnet.ccip.chain.link'],
+          ['*', TESTNET_EDS_URLS],
         ]),
         tokenStandardUrls: new Map([
           [
@@ -511,6 +524,7 @@ export class CantonChain extends Chain<typeof ChainFamily.Canton> {
         ...Object.fromEntries(chainDefaults.edsUrls),
         ...cantonConfig?.externalEdsUrlsByOwner,
       },
+      logger,
     })
 
     // Create Token Standard API provider, using defaults + optional config overrides

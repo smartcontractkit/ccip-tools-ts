@@ -12,6 +12,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - CLI: `token` takes `--wallet` (`-w`) and reads the address from it; without `--holder` and `--wallet`, it uses the wallet from env vars. The output `holder` is the address in its standard form
 - CLI: a Ledger wallet waits up to 2 minutes for the device to be connected and unlocked, and opens the network's app on the device, instead of failing
 - Solana: `execute` (`manual-exec`) no longer scans the wallet's history after a successful execution. It ran `cleanUpBuffers`, one `getTransaction` per transaction of the wallet's last up to 1000, sequentially, before returning: minutes to tens of minutes on a rate-limited RPC, for an execution already landed. A successful execution still closes its buffer. Leftover buffers and lookup tables are now closed only by an explicit `cleanUpBuffers`, or `manual-exec --clear-leftover-accounts`, which runs it after a successful execution. `execute`'s `waitDeactivation` option is deprecated and has no effect; pass it to `cleanUpBuffers`
+- Canton SDK, CLI: `externalEdsUrlsByOwner` accepts a list of URLs per key, tried in order: a network error, a 10s timeout or a 5xx response fails over to the next URL. Testnet defaults now fail over across `eds`, `eds-external-1` and `eds-external-2`
 
 ## [1.18.1] - 2026-12-01
 

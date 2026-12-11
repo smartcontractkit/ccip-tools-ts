@@ -33,26 +33,47 @@ export function resolvePartyUrl(
   party: string | undefined,
   opts: { code: CCIPErrorCode; subject: string },
 ): string {
+  return resolvePartyUrls(urls, party, opts)[0]
+}
+
+/**
+ * Like {@link resolvePartyUrl}, but a map value may also be a list of base URLs
+ * in priority order (failover targets); a plain string is a one-element list.
+ * The placeholder is substituted in every URL of the matched entry.
+ *
+ * @param urls - Map from party ID (or wildcard) to a base URL or list of base URLs.
+ * @param party - Resolved party ID, or `undefined` when it cannot be determined.
+ * @param opts - Same as {@link resolvePartyUrl}.
+ * @returns The non-empty list of resolved base URLs.
+ * @throws {@link CCIPError} with `opts.code` when no URL resolves or the
+ * placeholder cannot be substituted.
+ */
+export function resolvePartyUrls(
+  urls: Record<string, string | readonly string[]>,
+  party: string | undefined,
+  opts: { code: CCIPErrorCode; subject: string },
+): [string, ...string[]] {
   const value =
     party != null && party !== ''
       ? (urls[party] ?? urls[PARTY_URL_PLACEHOLDER] ?? urls['*'])
       : urls['*']
-  if (!value) {
+  const values = typeof value === 'string' ? [value] : (value ?? [])
+  if (!values.length || values.some((url) => !url)) {
     throw new CCIPError(
       opts.code,
       `No ${opts.subject} URL configured for party ${party || '(unknown)'}`,
       { context: { party } },
     )
   }
-  if (value.includes(PARTY_URL_PLACEHOLDER)) {
+  return values.map((url) => {
+    if (!url.includes(PARTY_URL_PLACEHOLDER)) return url
     if (!party) {
       throw new CCIPError(
         opts.code,
         `${opts.subject} URL contains a ${PARTY_URL_PLACEHOLDER} placeholder but the party is unknown`,
-        { context: { url: value } },
+        { context: { url } },
       )
     }
-    return value.replaceAll(PARTY_URL_PLACEHOLDER, party)
-  }
-  return value
+    return url.replaceAll(PARTY_URL_PLACEHOLDER, party)
+  }) as [string, ...string[]]
 }
