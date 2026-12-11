@@ -4,6 +4,7 @@ import { afterEach, describe, it, mock } from 'node:test'
 import {
   DEFAULT_RPC_ENDPOINTS,
   evmForkProbe,
+  evmReceiptProbe,
   healthyEvmRpcEndpoints,
   raceRpcEndpoint,
   reachableEvmForkEndpoint,
@@ -56,6 +57,34 @@ describe('healthyEvmRpcEndpoints', () => {
       return Response.json({ result: '0x14a34' })
     })
     assert.deepEqual(await healthyEvmRpcEndpoints('RPC_BASE_SEPOLIA'), [publicUrl])
+  })
+})
+
+describe('evmReceiptProbe', () => {
+  afterEach(() => mock.restoreAll())
+
+  it('accepts the requested receipt and rejects missing or unrelated receipts', async () => {
+    const hash = `0x${'ab'.repeat(32)}`
+    const url = 'https://receipt.test'
+    const signal = AbortSignal.timeout(1_000)
+    let result: { transactionHash: string } | null = null
+    const fetchMock = mock.method(globalThis, 'fetch', async (_url: string, _init?: RequestInit) =>
+      Response.json({ result }),
+    )
+    const probe = evmReceiptProbe(hash)
+
+    assert.equal(await probe(url, signal), false)
+    result = { transactionHash: `0x${'cd'.repeat(32)}` }
+    assert.equal(await probe(url, signal), false)
+    result = { transactionHash: hash }
+    assert.equal(await probe(url, signal), true)
+
+    const body = JSON.parse(fetchMock.mock.calls[0]?.arguments[1]?.body as string) as {
+      method: string
+      params: unknown[]
+    }
+    assert.equal(body.method, 'eth_getTransactionReceipt')
+    assert.deepEqual(body.params, [hash])
   })
 })
 
