@@ -31,6 +31,7 @@ function makeChain(opts: {
   poolDecimals?: number
   balance?: bigint
   inboundRateLimiterState?: { tokens: bigint; capacity: bigint; rate: bigint }
+  fastInboundRateLimiterState?: { tokens: bigint; capacity: bigint; rate: bigint } | null
 }) {
   const decimals = opts.decimals ?? { [TOKEN]: 9 }
   const getTokenInfo = mock.fn((token: string) =>
@@ -66,6 +67,9 @@ function makeChain(opts: {
         remotePools: [],
         inboundRateLimiterState: opts.inboundRateLimiterState,
         outboundRateLimiterState: undefined,
+        ...(opts.fastInboundRateLimiterState !== undefined && {
+          fastInboundRateLimiterState: opts.fastInboundRateLimiterState,
+        }),
       }),
     ),
     getBalance: mock.fn(() => Promise.resolve(opts.balance ?? 10n ** 24n)),
@@ -77,12 +81,14 @@ function makeChain(opts: {
 const check = (
   chain: Chain,
   tokenAmounts: { token?: string; amount: bigint; extraData?: string }[],
+  finality?: number | 'safe' | 'finalized',
 ) =>
   chain.checkExecute({
     offRamp: OFFRAMP,
     message: {
       sourceChainSelector: SOURCE_SELECTOR,
       tokenAmounts: tokenAmounts.map((ta) => ({ token: TOKEN, ...ta })),
+      ...(finality !== undefined && { finality }),
     },
   })
 
@@ -286,5 +292,87 @@ void describe('Chain.checkExecute — amount denomination', () => {
       inboundRateLimiterState: { tokens: 10n ** 16n, capacity: 10n ** 18n, rate: 1n },
     })
     assert.equal(await check(chain, [{ amount: 10n ** 15n, extraData: dec(18n) }]), true)
+  })
+})
+
+void describe('Chain.checkExecute — FTF bucket selection', () => {
+  void beforeEach(() => mock.restoreAll())
+  void after(() => mock.restoreAll())
+
+  // the live sepolia→solana-devnet shape: a large standard bucket, a 10-token FTF override
+  const STANDARD = FULL_BUCKET
+  const FTF = { tokens: 10n ** 10n, capacity: 10n ** 10n, rate: 10n ** 7n } // 10 tokens, 0.01/s
+
+  void it('a non-finalized request consumes the FTF bucket, not the standard one', async () => {
+    // 11 tokens over the 10-token FTF capacity but far under the 100,000-token standard bucket:
+    // the pool reverts with RLMaxCapacityExceeded on-chain; the preflight must throw too
+    const { chain } = makeChain({
+      inboundRateLimiterState: STANDARD,
+      fastInboundRateLimiterState: FTF,
+    })
+    await assert.rejects(
+      () => check(chain, [{ amount: 11n * 10n ** 9n }], 32),
+      (err: unknown) => {
+        assert.ok(err instanceof CCIPRateLimitExceededError)
+        assert.equal(err.context['capacity'], 10n ** 10n) // the FTF bucket
+        return true
+      },
+    )
+  })
+
+  void it("'safe' requests the FTF bucket too", async () => {
+    const { chain } = makeChain({
+      inboundRateLimiterState: STANDARD,
+      fastInboundRateLimiterState: FTF,
+    })
+    await assert.rejects(
+      () => check(chain, [{ amount: 11n * 10n ** 9n }], 'safe'),
+      CCIPRateLimitExceededError,
+    )
+  })
+
+  void it('a finalized request keeps the standard bucket even with an FTF override present', async () => {
+    const { chain } = makeChain({
+      inboundRateLimiterState: STANDARD,
+      fastInboundRateLimiterState: FTF,
+    })
+    assert.equal(await check(chain, [{ amount: 11n * 10n ** 9n }], 'finalized'), true)
+    assert.equal(await check(chain, [{ amount: 11n * 10n ** 9n }], 0), true)
+  })
+
+  void it('no finality (a 1.6 message) keeps the standard bucket', async () => {
+    const { chain } = makeChain({
+      inboundRateLimiterState: STANDARD,
+      fastInboundRateLimiterState: FTF,
+    })
+    assert.equal(await check(chain, [{ amount: 11n * 10n ** 9n }]), true)
+  })
+
+  void it('a disabled FTF override (null) falls back to the standard bucket, as the pool does', async () => {
+    const { chain } = makeChain({
+      inboundRateLimiterState: STANDARD,
+      fastInboundRateLimiterState: null,
+    })
+    assert.equal(await check(chain, [{ amount: 11n * 10n ** 9n }], 32), true)
+    await assert.rejects(
+      () => check(chain, [{ amount: STANDARD.tokens + 1n }], 32),
+      CCIPRateLimitExceededError,
+    )
+  })
+
+  void it('checks the FTF bucket even when the standard bucket is disabled', async () => {
+    const { chain } = makeChain({ fastInboundRateLimiterState: FTF })
+    await assert.rejects(
+      () => check(chain, [{ amount: FTF.tokens + 1n }], 32),
+      CCIPRateLimitExceededError,
+    )
+  })
+
+  void it('a fast request against a full FTF bucket passes', async () => {
+    const { chain } = makeChain({
+      inboundRateLimiterState: STANDARD,
+      fastInboundRateLimiterState: FTF,
+    })
+    assert.equal(await check(chain, [{ amount: 10n ** 10n }], 32), true) // exactly the capacity
   })
 })

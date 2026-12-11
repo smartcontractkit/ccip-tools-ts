@@ -251,6 +251,20 @@ export async function evmHeadBlockProbe(
   return isHexQuantity(number) && BigInt(number) === BigInt(head)
 }
 
+/** Probe: the endpoint still serves the historical receipt that the CLI needs. */
+export function evmReceiptProbe(
+  hash: string,
+): (url: string, signal: AbortSignal) => Promise<boolean> {
+  return async (url, signal) => {
+    const result = await probeRpcResult(url, 'eth_getTransactionReceipt', [hash], signal)
+    if (result == null || typeof result !== 'object') return false
+    const { transactionHash } = result as { transactionHash?: unknown }
+    return (
+      typeof transactionHash === 'string' && transactionHash.toLowerCase() === hash.toLowerCase()
+    )
+  }
+}
+
 /**
  * Probe: the endpoint answers the block and state reads an anvil fork relays from
  * its upstream, on the network named by `chainId`. A cheap `eth_chainId` answer says

@@ -4,7 +4,11 @@ import { describe, it } from 'node:test'
 import { CCIPAPIClient, MessageStatus } from '@chainlink/ccip-sdk/src/index.ts'
 import { TON_RETENTION_ERROR_RE } from '@chainlink/ccip-sdk/src/ton/utils.ts'
 
-import { healthyEvmRpcEndpoints } from '../../../scripts/test-endpoints.ts'
+import {
+  evmReceiptProbe,
+  healthyEvmRpcEndpoints,
+  raceRpcEndpoint,
+} from '../../../scripts/test-endpoints.ts'
 import { useResourceForDescribe } from '../../../scripts/useResource.ts'
 import {
   APTOS_TESTNET_RPCS,
@@ -672,11 +676,23 @@ describe('e2e command show TON', () => {
 
   it('should show complete CCIP transaction details TON to EVM', { timeout: 210000 }, async () => {
     const fixture = await tonToEvmFixture()
+    const api = CCIPAPIClient.fromUrl(undefined, { logger: QUIET })
+    const { metadata } = await api.getMessageById(fixture.messageId)
+    const receiptHash = metadata.receiptTransactionHash
+    assert.ok(
+      receiptHash && /^0x[\da-f]{64}$/i.test(receiptHash),
+      'expected a Sepolia receipt hash',
+    )
 
     // Raw TON hashes need historical lookupBlock calls that can outlast this timeout.
     // Use the API-selected id; the SDK index suite covers raw TON hash lookups.
     // The reverse direction below keeps the RPC commit and receipt scans.
-    const args = buildShowArgs(fixture.messageId, [...TON_TESTNET_RPCS, ...SEPOLIA_RPCS])
+    // An endpoint that answers eth_chainId can still have pruned this receipt.
+    const sepoliaRpc = await raceRpcEndpoint('RPC_SEPOLIA', evmReceiptProbe(receiptHash), {
+      timeoutMs: 5_000,
+      attempts: 2,
+    })
+    const args = buildShowArgs(fixture.messageId, [...TON_TESTNET_RPCS, sepoliaRpc])
     const result = await spawnCLI(args, 180000)
 
     assert.equal(result.exitCode, 0, result.stdout + result.stderr)
@@ -702,14 +718,14 @@ describe('e2e command show TON', () => {
     assert.match(output, /finalized.*(true|left)/i)
 
     // The API path supplies execution metadata instead of a scanned commit report.
-    assert.match(output, /receiptTransactionHash.*0x[a-f0-9]{64}/i)
+    assert.match(output, new RegExp(`receiptTransactionHash.*${receiptHash}`, 'i'))
     assert.match(output, /offRamp.*0x[a-fA-F0-9]{40}/)
 
     // The direct receipt lookup prints no "Receipts (dest):" scan header.
     assert.match(output, /state.*success/i)
     assert.match(output, /gasUsed.*\d+/)
     assert.match(output, /contract.*0x[a-fA-F0-9]{40}/)
-    assert.match(output, /transactionHash.*0x[a-f0-9]{64}/i)
+    assert.match(output, new RegExp(`transactionHash.*${receiptHash}`, 'i'))
     assert.match(output, /logIndex.*\d+/)
   })
 
