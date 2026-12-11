@@ -294,8 +294,13 @@ export type CantonConfig = {
    *   DA Registry URLs embedding the party)
    * - `'*'`, e.g. `'*' => 'https://eds.example.com'`: plain fallback used when
    *   the party cannot be determined (e.g. an opaque hashed `InstanceAddress`)
+   *
+   * A value may also be a list of base URLs in failover order, e.g.
+   * `'*' => ['https://eds-1.example.com', 'https://eds-2.example.com']`: a
+   * request that fails with a network error, a timeout or a 5xx response is
+   * retried on the next URL.
    */
-  externalEdsUrlsByOwner?: Record<string, string>
+  externalEdsUrlsByOwner?: Record<string, string | readonly string[]>
 
   /**
    * Optional mapping from a Canton instrument admin party to that admin's

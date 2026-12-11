@@ -297,7 +297,7 @@ Set `CANTON_CLIENT_ID` and `CANTON_CLIENT_SECRET` env vars for the `clientCreden
 | ---------------------------------- | -------- | ----------------------------------------------------------------------------------------- |
 | `ccipParty`                        | No       | CCIP operator party (CCIPSender signatory / fee recipient); overrides the network default |
 | `disableAutomaticContractCreation` | No       | Throw instead of automatically creating missing contracts (default: `false`)              |
-| `externalEdsUrlsByOwner`           | No       | Map of owner party → external EDS URL                                                     |
+| `externalEdsUrlsByOwner`           | No       | Map of owner party → external EDS URL, or a list of URLs tried in failover order          |
 | `externalTokenStandardUrlsByOwner` | No       | Map of admin party → external Token Standard API URL                                      |
 | `indexerUrl`                       | No       | CCIP v2 indexer URL for CCV verifications (required for Canton manual execution)          |
 | `defaultSendGasLimit`              | No       | Default gas limit for Canton → destination sends                                          |
