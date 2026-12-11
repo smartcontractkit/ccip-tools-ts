@@ -2135,6 +2135,7 @@ export abstract class Chain<F extends ChainFamily = ChainFamily> {
    * If opts.gasLimit is undefined and `estimateReceiveExecution` is available, try to estimate gasLimitOverride
    *
    * @throws {@link CCIPApiClientNotAvailableError} if `messageId` is provided but no apiClient
+   * @throws {@link CCIPArgumentInvalidError} if an explicit `offRamp` differs from the resolved one
    */
   protected async resolveExecuteOpts(
     opts: ExecuteOpts,
@@ -2193,6 +2194,30 @@ export abstract class Chain<F extends ChainFamily = ChainFamily> {
           ...opts,
           ...(await this.resolveV2ExecuteInput(messageId, opts as VerificationSourcesOpts)),
         }
+      }
+    }
+
+    if ('offRamp' in opts && opts.offRamp) {
+      let sameOffRamp = opts.offRamp === opts_.offRamp
+      if (!sameOffRamp) {
+        try {
+          const chain = this.constructor as ChainStatic
+          sameOffRamp = chain.getAddress(opts.offRamp) === chain.getAddress(opts_.offRamp)
+        } catch {
+          sameOffRamp = false
+        }
+      }
+      if (!sameOffRamp) {
+        throw new CCIPArgumentInvalidError(
+          'offRamp',
+          'does not match the OffRamp resolved from execution inputs',
+          {
+            context: {
+              requestedOffRamp: opts.offRamp,
+              resolvedOffRamp: opts_.offRamp,
+            },
+          },
+        )
       }
     }
 
