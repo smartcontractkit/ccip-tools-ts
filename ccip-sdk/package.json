@@ -75,13 +75,13 @@
   },
   "devDependencies": {
     "@types/bn.js": "^5.2.0",
-    "@types/node": "26.6.6",
+    "@types/node": "26.6.11",
     "esbuild": "^0.28.2",
     "ethers-abitype": "1.0.3",
     "prool": "^0.3.0",
     "protobufjs": "^8.8.1",
     "typescript": "7.0.2",
-    "viem": "2.58.4"
+    "viem": "2.58.8"
   },
   "dependencies": {
     "@aptos-labs/ts-sdk": "7.5.0",
