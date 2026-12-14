@@ -8,8 +8,11 @@ import type { CantonTokenInfo } from './types.ts'
 export type CantonChainDefaults = {
   chainId: string
   ccipPartyId: string
-  /** Party => URL; `'{party}'` key = URL template for any known party, `'*'` = plain fallback. */
-  edsUrls: ReadonlyMap<string, string>
+  /**
+   * Party => URL, or URLs in failover order; `'{party}'` key = URL template for any known
+   * party, `'*'` = plain fallback.
+   */
+  edsUrls: ReadonlyMap<string, string | readonly string[]>
   /** Party => URL; `'{party}'` key = URL template for any known admin, `'*'` = plain fallback. */
   tokenStandardUrls: ReadonlyMap<string, string>
   indexerUrls: ReadonlyArray<string>
@@ -60,13 +63,19 @@ export const CAIP2_TO_CHAIN_DEFAULTS: ReadonlyMap<string, CantonChainDefaults> =
       edsUrls: new Map([
         [
           'ccipOwner::1220e382f4e57b0815e6be737006e381e6b7de448e06bd033ece6df498017879f551',
-          'https://eds.testnet.ccip.chain.link',
+          ['https://eds.testnet.ccip.chain.link'],
         ],
         [
           'ccvOwner::1220e382f4e57b0815e6be737006e381e6b7de448e06bd033ece6df498017879f551',
-          'https://eds.testnet.ccip.chain.link',
+          ['https://eds.testnet.ccip.chain.link'],
         ],
-        ['*', 'https://eds.testnet.ccip.chain.link'],
+        [
+          '*',
+          [
+            'https://eds-external-1.testnet.ccip.chain.link',
+            'https://eds-external-2.testnet.ccip.chain.link',
+          ],
+        ],
       ]),
       tokenStandardUrls: new Map([
         [

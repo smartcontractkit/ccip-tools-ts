@@ -393,6 +393,7 @@ export class CantonChain extends Chain<typeof ChainFamily.Canton> {
         ...Object.fromEntries(chainDefaults.edsUrls),
         ...cantonConfig?.externalEdsUrlsByOwner,
       },
+      logger,
     })
 
     // Create Token Standard API provider, using defaults + optional config overrides

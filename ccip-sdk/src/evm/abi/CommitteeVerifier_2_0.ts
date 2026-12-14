@@ -1,11 +1,12 @@
-// TODO: track a v2 release tag and the v2.0.0 folder instead of a commit + latest/ folder, once 2.0.0 is released in `chainlink-ccip`
+// Only the finality getter is shared by the lane contracts that this ABI probes.
 export default [
   // generate:
-  // fetch('https://github.com/smartcontractkit/chainlink-ccip/raw/refs/heads/main/chains/evm/gobindings/generated/v2_0_0/committee_verifier/committee_verifier.go')
-  //   .then((res) => res.text())
-  //   .then((body) => body.match(/^\s*ABI: "(.*?)",$/m)?.[1])
-  //   .then((abi) => JSON.parse(abi.replace(/\\"/g, '"')))
-  //   .then((obj) => require('util').inspect(obj, {depth:99}).split('\n').slice(1, -1))
+  // (() => {
+  //   const artifact = require('@chainlink/contracts-ccip/abi/v2_0_0/committee_verifier.json')
+  //   const abi = Array.isArray(artifact) ? artifact : artifact.abi
+  //   const getter = abi.filter((entry) => entry.type === 'function' && entry.name === 'getAllowedFinalityConfig')
+  //   return require('util').inspect(getter, { depth: 99 }).split('\n').slice(1, -1)
+  // })()
   {
     type: 'function',
     name: 'getAllowedFinalityConfig',
@@ -19,4 +20,5 @@ export default [
     ],
     stateMutability: 'view',
   },
+  // generate:end
 ] as const

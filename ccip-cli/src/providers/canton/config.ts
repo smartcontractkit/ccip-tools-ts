@@ -45,8 +45,8 @@ export type CantonCliConfig = {
   ccipParty?: string
   /** Throw instead of automatically creating missing contracts. Default: `false`. */
   disableAutomaticContractCreation?: boolean
-  /** Owner party → EDS base URL overrides, merged over the SDK's per-network defaults. */
-  externalEdsUrlsByOwner?: Record<string, string>
+  /** Owner party → EDS base URL (or URLs in failover order) overrides, merged over the SDK's per-network defaults. */
+  externalEdsUrlsByOwner?: Record<string, string | string[]>
   /** Instrument admin party → Token Standard API base URL overrides, merged over the SDK's per-network defaults. */
   externalTokenStandardUrlsByOwner?: Record<string, string>
   /** Default CCV indexer base URL; CLI `--indexer` wins when provided. */

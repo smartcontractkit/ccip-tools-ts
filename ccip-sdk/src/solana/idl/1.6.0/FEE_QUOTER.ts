@@ -3,7 +3,7 @@
 //   .then((res) => res.text())
 //   .then((text) => text.trim().split('\n'))
 export type FeeQuoter = {
-  version: '1.6.4'
+  version: '1.6.5'
   name: 'fee_quoter'
   instructions: [
     {
@@ -1761,7 +1761,7 @@ export type FeeQuoter = {
 }
 
 export const IDL: FeeQuoter = {
-  version: '1.6.4',
+  version: '1.6.5',
   name: 'fee_quoter',
   instructions: [
     {

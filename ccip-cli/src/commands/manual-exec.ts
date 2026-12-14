@@ -22,6 +22,7 @@
 import {
   type CCIPRequest,
   type Chain,
+  type SolanaChain,
   CCIPAPIClient,
   CCIPDestSimulationUnavailableError,
   CCIPInteractiveRequiredError,
@@ -120,7 +121,7 @@ export const builder = (yargs: Argv) =>
       'clear-leftover-accounts': {
         type: 'boolean',
         describe:
-          'Clears buffers (if a previous attempt was aborted) or any ALT owned by this sender.',
+          "Solana: resets a buffer left by an aborted attempt, and after a successful execution scans the wallet's recent transactions (can be slow) to close leftover buffers for the execution-bound OffRamp and lookup tables.",
       },
       'receiver-object-ids': {
         type: 'array',
@@ -363,6 +364,26 @@ async function manualExec(
     case Format.json:
       output.write(jsonStringify({ request, receipt }, 2))
       break
+  }
+
+  if (argv.clearLeftoverAccounts) {
+    if (dest.network.family === ChainFamily.Solana) {
+      // after a success only: a failed execution's buffer is picked up by a retry
+      logger.info('Scanning recent transactions for leftover buffers and lookup tables…')
+      // Only an explicitly supplied execution input binds cleanup to the executed OffRamp.
+      // Message-ID execution can resolve a different API response inside dest.execute.
+      const cleanupOffRamp = inputs?.offRamp
+      if (!cleanupOffRamp) {
+        logger.warn(
+          'Skipping buffer cleanup because the execution OffRamp is not bound; lookup tables may still be closed',
+        )
+      }
+      await (dest as SolanaChain)
+        .cleanUpBuffers({ wallet, allowedOffRamps: cleanupOffRamp ? [cleanupOffRamp] : [] })
+        .catch((err: unknown) => logger.warn('Error while cleaning up leftover accounts:', err))
+    } else {
+      logger.warn('--clear-leftover-accounts only applies to Solana destinations; ignored')
+    }
   }
 }
 

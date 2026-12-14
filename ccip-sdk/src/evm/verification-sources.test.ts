@@ -14,7 +14,7 @@ import {
 
 import type { CCIPAPIClient } from '../api/index.ts'
 import type { Chain, ExecuteOpts } from '../chain.ts'
-import { CCIPMessageNotVerifiedYetError } from '../errors/index.ts'
+import { CCIPArgumentInvalidError, CCIPMessageNotVerifiedYetError } from '../errors/index.ts'
 import { networkInfo } from '../networks.ts'
 import { CCTP_V2_CCV_TAG } from '../offchain.ts'
 import { type CCIPRequest, CCIPVersion } from '../types.ts'
@@ -107,6 +107,29 @@ describe('verification sources on the execute-by-messageId path', () => {
     assert.equal(apiClient.getExecutionInput.mock.callCount(), 1)
     assert.equal(apiClient.getEncodedMessage.mock.callCount(), 0)
     assert.equal(chain.seen.length, 0)
+  })
+
+  it('rejects an API OffRamp that differs from an explicit one', async () => {
+    const { chain } = setup()
+    const explicit = {
+      offRamp: '0x' + '11'.repeat(20),
+      input: { message: { messageId: MESSAGE_ID, tokenAmounts: [] } },
+      gasLimit: 0,
+    } as unknown as ExecuteOpts
+
+    await assert.rejects(chain.resolve(explicit), CCIPArgumentInvalidError)
+  })
+
+  it('accepts an equivalent hex OffRamp with different casing', async () => {
+    const { chain } = setup()
+    const explicit = {
+      offRamp: '0x' + OFFRAMP.slice(2).toUpperCase(),
+      input: { message: { messageId: MESSAGE_ID, tokenAmounts: [] } },
+      gasLimit: 0,
+    } as unknown as ExecuteOpts
+
+    const resolved = await chain.resolve(explicit)
+    assert.equal(resolved.offRamp, OFFRAMP)
   })
 
   it('fetches the encoded message from the API for a request that lacks it', async () => {

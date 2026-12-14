@@ -77,6 +77,13 @@ describe('EdsProvider.urlFor', () => {
     )
   })
 
+  it('returns the first URL of a failover list', () => {
+    const provider = new EdsClientProvider({
+      edsUrlsByOwner: { [PARTY]: ['https://eds-1.example', 'https://eds-2.example'] },
+    })
+    assert.equal(provider.urlFor(PARTY), 'https://eds-1.example')
+  })
+
   it('throws when no URL is configured', () => {
     const provider = new EdsClientProvider({ edsUrlsByOwner: {} })
     assert.throws(
@@ -87,5 +94,54 @@ describe('EdsProvider.urlFor', () => {
         return true
       },
     )
+  })
+})
+
+describe('EdsProvider.urlsFor', () => {
+  it('returns every URL of a failover list, substituting {party} in each', () => {
+    const provider = new EdsClientProvider({
+      edsUrlsByOwner: {
+        '{party}': [`https://eds-1.example/${'{party}'}`, `https://eds-2.example/${'{party}'}`],
+      },
+    })
+    assert.deepEqual(provider.urlsFor(OTHER_PARTY), [
+      `https://eds-1.example/${OTHER_PARTY}`,
+      `https://eds-2.example/${OTHER_PARTY}`,
+    ])
+  })
+
+  it('treats a plain string as a one-element list', () => {
+    const provider = new EdsClientProvider({ edsUrlsByOwner: { '*': 'https://eds.example' } })
+    assert.deepEqual(provider.urlsFor(HASHED), ['https://eds.example'])
+  })
+
+  it('throws on an empty list', () => {
+    const provider = new EdsClientProvider({ edsUrlsByOwner: { '*': [] } })
+    assert.throws(() => provider.urlsFor(HASHED), CCIPError)
+  })
+})
+
+describe('EdsProvider clients', () => {
+  it('fail over to the next URL when the first one is down', async () => {
+    const seen: string[] = []
+    const provider = new EdsClientProvider({
+      edsUrlsByOwner: { '*': ['https://eds-1.example', 'https://eds-2.example'] },
+      fetch: async (request) => {
+        seen.push(request.url)
+        if (new URL(request.url).host === 'eds-1.example') throw new TypeError('fetch failed')
+        return Response.json({ ok: true })
+      },
+    })
+    const { data, error } = await provider
+      .ccipClientFor(HASHED)
+      .GET('/ccip/v1/global/TokenAdminRegistry/token/{instrumentId}', {
+        params: { path: { instrumentId: '0x01' } },
+      })
+    assert.equal(error, undefined)
+    assert.deepEqual(data, { ok: true })
+    assert.deepEqual(seen, [
+      'https://eds-1.example/ccip/v1/global/TokenAdminRegistry/token/0x01',
+      'https://eds-2.example/ccip/v1/global/TokenAdminRegistry/token/0x01',
+    ])
   })
 })

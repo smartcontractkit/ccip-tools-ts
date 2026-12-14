@@ -136,10 +136,11 @@ export const DEFAULT_RPC_ENDPOINTS: Record<RpcEnvName, string> = {
   RPC_MONAD_MAINNET:
     // Monad has no wide-eth_getLogs public endpoint (tenderly 500 blocks,
     // rpc.monad.xyz 100); suites issuing eth_getLogs against it must scope
-    // themselves accordingly. rpc.monad.xyz (50 req/s cap) trails for the raced
-    // suites as a fallback when the gateway is unreachable (see
-    // RPC_OPTIMISM_SEPOLIA on local filter blocking).
-    'https://gateway.tenderly.co/public/monad,https://rpc.monad.xyz',
+    // themselves accordingly. rpc.monad.xyz (50 req/s cap) comes first: the
+    // tenderly gateway prunes receipts within days (2026-12: recent Lombard
+    // replay txs return null there, rpc.monad.xyz still serves them), and the
+    // gateway trails as a fallback.
+    'https://rpc.monad.xyz,https://gateway.tenderly.co/public/monad',
   RPC_GNOSIS_MAINNET: 'https://rpc.gnosischain.com',
   // The only keyless BSC endpoint found (2026-12) that serves eth_call at old blocks, which the
   // ccvData replay needs; bnbchain dataseed, drpc and 1rpc prune that state.
@@ -249,6 +250,20 @@ export async function evmHeadBlockProbe(
   if (block == null || typeof block !== 'object') return false
   const number = (block as { number?: unknown }).number
   return isHexQuantity(number) && BigInt(number) === BigInt(head)
+}
+
+/** Probe: the endpoint still serves the historical receipt that the CLI needs. */
+export function evmReceiptProbe(
+  hash: string,
+): (url: string, signal: AbortSignal) => Promise<boolean> {
+  return async (url, signal) => {
+    const result = await probeRpcResult(url, 'eth_getTransactionReceipt', [hash], signal)
+    if (result == null || typeof result !== 'object') return false
+    const { transactionHash } = result as { transactionHash?: unknown }
+    return (
+      typeof transactionHash === 'string' && transactionHash.toLowerCase() === hash.toLowerCase()
+    )
+  }
 }
 
 /**
