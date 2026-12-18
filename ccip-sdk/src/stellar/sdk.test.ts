@@ -23,7 +23,9 @@ describe('stellar-sdk smoke', () => {
     assert.equal(chainId, STELLAR_STAGING.chainId)
   })
 
-  it('pins the FEE fee token SAC to its deterministic issuer', async () => {
+  // Not a credential: the devenv FEE issuer is deliberately public — this sha256 recipe is the
+  // shared deployment one (chainlink-stellar sac_devenv_token.go) so tests can self-fund.
+  it('pins the FEE fee token SAC to its deterministic public issuer', async () => {
     const { Asset, Keypair } = await import('@stellar/stellar-sdk')
     const issuerSeed = createHash('sha256')
       .update('fee-token-issuer-' + STELLAR_STAGING.networkPassphrase)
