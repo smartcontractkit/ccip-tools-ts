@@ -871,7 +871,7 @@ export class CCIPExtraArgsInvalidError extends CCIPError {
   override readonly name = 'CCIPExtraArgsInvalidError'
   /** Creates an extraArgs invalid error. */
   constructor(
-    chainFamily: 'EVM' | 'SVM' | 'Sui' | 'Aptos' | 'TON',
+    chainFamily: 'EVM' | 'SVM' | 'Sui' | 'Aptos' | 'TON' | 'Stellar',
     extraArgs?: string,
     options?: CCIPErrorOptions,
   ) {
@@ -881,6 +881,7 @@ export class CCIPExtraArgsInvalidError extends CCIPError {
       Sui: CCIPErrorCode.EXTRA_ARGS_INVALID_SUI,
       Aptos: CCIPErrorCode.EXTRA_ARGS_INVALID_APTOS,
       TON: CCIPErrorCode.EXTRA_ARGS_INVALID_TON,
+      Stellar: CCIPErrorCode.EXTRA_ARGS_INVALID_STELLAR,
     } as const
     const code = ERROR_CODE_MAP[chainFamily]
     const message = extraArgs
@@ -1531,6 +1532,27 @@ export class CCIPAptosTransactionInvalidError extends CCIPError {
       isTransient: false,
       context: { ...options?.context, hashOrVersion },
     })
+  }
+}
+
+// Stellar
+
+/**
+ * Thrown when a submitted Stellar transaction fails on-chain.
+ */
+export class CCIPStellarTxFailedError extends CCIPError {
+  override readonly name = 'CCIPStellarTxFailedError'
+  /** Creates a Stellar transaction failed error. */
+  constructor(txHash: string, diagnostic?: string, options?: CCIPErrorOptions) {
+    super(
+      CCIPErrorCode.STELLAR_TX_FAILED,
+      `Stellar transaction failed: ${txHash}${diagnostic ? ` — ${diagnostic}` : ''}`,
+      {
+        ...options,
+        isTransient: false,
+        context: { ...options?.context, txHash, diagnostic },
+      },
+    )
   }
 }
 
