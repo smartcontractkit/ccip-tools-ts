@@ -13,6 +13,7 @@ import {
 import bs58 from 'bs58'
 import {
   type BytesLike,
+  ZeroHash,
   dataLength,
   dataSlice,
   encodeBase58,
@@ -20,6 +21,7 @@ import {
   hexlify,
   isHexString,
   randomBytes,
+  toBeHex,
   toBigInt,
   zeroPadValue,
 } from 'ethers'
@@ -52,6 +54,7 @@ import {
   CCIPExecutionStateInvalidError,
   CCIPExtraArgsInvalidError,
   CCIPExtraArgsLengthInvalidError,
+  CCIPFinalityNotAllowedError,
   CCIPLogDataMissingError,
   CCIPLogsAddressRequiredError,
   CCIPPartialTransactionSubmissionError,
@@ -65,6 +68,7 @@ import {
   CCIPTransactionNotFoundError,
   CCIPWalletInvalidError,
 } from '../errors/index.ts'
+import { encodeMessageV1 } from '../evm/messageCodec.ts'
 import {
   type EVMExtraArgsV2,
   type ExtraArgs,
@@ -79,7 +83,11 @@ import {
   encodeFinality,
 } from '../extra-args.ts'
 import { createRateLimitedFetch, fetchProfileForUrl } from '../fetch.ts'
-import { getDestTokenAmount } from '../gas.ts'
+import {
+  type GetRequiredCCVsMessage,
+  type GetRequiredCCVsResult,
+  getDestTokenAmount,
+} from '../gas.ts'
 import type { LeafHasher } from '../hasher/common.ts'
 import { decodeMessageV1 } from '../messages.ts'
 import { type NetworkInfo, ChainFamily, networkInfo } from '../networks.ts'
@@ -1892,6 +1900,61 @@ export class SolanaChain extends Chain<typeof ChainFamily.Solana> {
     }
   }
 
+  /**
+   * Resolve the CCVs the destination OffRamp will require for a candidate message, and whether its
+   * finality is accepted, by simulating the OffRamp's `get_ccvs_for_msg` view. A rejected finality
+   * throws {@link CCIPFinalityNotAllowedError}. CCIP v2.0 lanes only.
+   */
+  override async getRequiredCCVs({
+    offRamp,
+    message,
+  }: {
+    offRamp: string
+    message: GetRequiredCCVsMessage
+  }): Promise<GetRequiredCCVsResult> {
+    const firstToken = message.destTokenAmounts?.[0]
+    const destTokenAddress = firstToken && (firstToken.token ?? firstToken.destTokenAddress)
+    const senderBytes = getAddressBytes(message.sender ?? ZeroHash)
+    const encodedMessage = encodeMessageV1({
+      sourceChainSelector: message.sourceChainSelector,
+      destChainSelector: this.network.chainSelector,
+      ccipReceiveGasLimit: Number(message.ccipReceiveGasLimit ?? message.gasLimit ?? 0),
+      finality: toBeHex(encodeFinality(message.finality ?? 'finalized'), 4),
+      // the source OnRamp left-pads a shorter address to 32 bytes (`abi.encode(address)` from EVM)
+      sender: senderBytes.length < 32 ? zeroPadValue(senderBytes, 32) : hexlify(senderBytes),
+      receiver: hexlify(new PublicKey(message.receiver).toBytes()),
+      data: message.data != null ? hexlify(message.data) : '0x',
+      tokenTransfer: destTokenAddress
+        ? {
+            amount: firstToken.amount,
+            destTokenAddress: hexlify(new PublicKey(destTokenAddress).toBytes()),
+            extraData: firstToken.extraData,
+          }
+        : undefined,
+    })
+    try {
+      return await getVerificationPolicyV2(this, new PublicKey(offRamp), encodedMessage)
+    } catch (err) {
+      const logs = (err as { logs?: string[] }).logs ?? []
+      if (logs.some((log) => log.includes('Error Code: RequestedFinalityNotAllowed.')))
+        // the OffRamp error doesn't carry the receiver's config; an undeclared one allows only finalized
+        throw new CCIPFinalityNotAllowedError(
+          message.finality ?? 'finalized',
+          { finalityDepth: 0 },
+          {
+            cause: err instanceof Error ? err : undefined,
+            context: {
+              source: networkInfo(message.sourceChainSelector).name,
+              sender: message.sender,
+              dest: this.network.name,
+              receiver: message.receiver,
+            },
+          },
+        )
+      throw err
+    }
+  }
+
   /** {@inheritDoc Chain.estimateReceiveExecution} */
   override async estimateReceiveExecution(
     opts: Parameters<NonNullable<Chain['estimateReceiveExecution']>>[0],
@@ -1961,6 +2024,15 @@ export class SolanaChain extends Chain<typeof ChainFamily.Solana> {
           .map((k) => (message as Partial<Record<typeof k, bigint | number>>)[k])
           .find((v) => v != null)
         if (!getDataBytes(message.data ?? '0x').length && !receiveGasLimit) return 0
+        // finality gate, as on EVM: a rejection blocks the send; any other failure is inconclusive
+        if ('finality' in message && message.finality && message.finality !== 'finalized') {
+          try {
+            await this.getRequiredCCVs({ offRamp: opts_.offRamp, message })
+          } catch (err) {
+            if (err instanceof CCIPFinalityNotAllowedError) throw err
+            this.logger.debug('CCV/finality preflight unavailable; continuing. Error:', err)
+          }
+        }
         receiverVersion = await getReceiverVersion(this.connection, router, message.receiver)
         // a 2.0 message carries the sender as the source OnRamp encoded it, which the OffRamp
         // hands to the receiver: 32 bytes for a shorter address (`abi.encode(address)` from EVM)

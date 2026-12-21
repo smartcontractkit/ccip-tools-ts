@@ -3304,7 +3304,7 @@ export abstract class Chain<F extends ChainFamily = ChainFamily> {
   /**
    * Resolve the CCV set the destination OffRamp will require for a candidate message, and whether its
    * finality is accepted (a rejection throws `CCIPFinalityNotAllowedError`). A read via the
-   * `getCCVsForMessage` resolver; EVM destinations only. The set is informative and sender-scoped.
+   * `getCCVsForMessage` resolver; EVM and Solana destinations. The set is informative and sender-scoped.
    *
    * @param opts - Destination OffRamp (v2.0) address and the candidate message
    *   ({@link GetRequiredCCVsMessage}).
