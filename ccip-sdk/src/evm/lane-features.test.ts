@@ -4,7 +4,11 @@ import { describe, it, mock } from 'node:test'
 import { ZeroAddress, getAddress, hexlify, makeError, randomBytes } from 'ethers'
 
 import { LaneFeature } from '../chain.ts'
-import { type FinalityAllowed, intersectFinalityAllowed } from '../extra-args.ts'
+import {
+  type FinalityAllowed,
+  NO_EXECUTION_ADDRESS,
+  intersectFinalityAllowed,
+} from '../extra-args.ts'
 import { ChainFamily, NetworkType } from '../networks.ts'
 import { CCIPVersion } from '../types.ts'
 import { defaultAbiCoder, interfaces } from './const.ts'
@@ -158,8 +162,11 @@ describe('EVMChain.getLaneFinality', () => {
   const cctpVerifier = getAddress(hexlify(randomBytes(20)))
   const executor = getAddress(hexlify(randomBytes(20)))
 
-  function providerFor(ccvs: string[], finalityByAddress: Record<string, string>) {
-    const defaultExecutor = executor in finalityByAddress ? executor : ZeroAddress
+  function providerFor(
+    ccvs: string[],
+    finalityByAddress: Record<string, string>,
+    defaultExecutor: string = executor in finalityByAddress ? executor : ZeroAddress,
+  ) {
     return {
       call: mock.fn(async (tx: { to: string; data: string }) => {
         const to = getAddress(tx.to)
@@ -252,6 +259,39 @@ describe('EVMChain.getLaneFinality', () => {
       }),
     )
     assert.deepEqual(await read(chain), { finalityDepth: 0 })
+  })
+
+  it('excludes a no-execution sentinel default executor', async () => {
+    // on-chain the sentinel is NO_EXECUTION_ADDRESS: NO_EXECUTION_TAG as the leading
+    // address bytes, so its decoded leading bytes are the tag — not a real executor
+    const chain = chainWith(
+      providerFor([verifier], { [verifier]: '0x00010001' }, NO_EXECUTION_ADDRESS),
+    )
+    assert.deepEqual(await read(chain), { finalityDepth: 1, finalitySafe: true })
+  })
+
+  it('ignores a participant whose typeAndVersion returns no data (e.g. an EOA)', async () => {
+    const base = providerFor([verifier, cctpVerifier], { [verifier]: '0x00010001' })
+    const provider = {
+      call: mock.fn(async (tx: { to: string; data: string }) => {
+        if (getAddress(tx.to) === cctpVerifier && tx.data.slice(0, 10) === TYPE_AND_VERSION_SEL)
+          throw makeError('could not decode result data', 'BAD_DATA', { value: '0x' })
+        return base.call(tx)
+      }),
+    }
+    assert.deepEqual(await read(chainWith(provider)), { finalityDepth: 1, finalitySafe: true })
+  })
+
+  it('ignores a participant whose typeAndVersion reverts', async () => {
+    const base = providerFor([verifier, cctpVerifier], { [verifier]: '0x00010001' })
+    const provider = {
+      call: mock.fn(async (tx: { to: string; data: string }) => {
+        if (getAddress(tx.to) === cctpVerifier && tx.data.slice(0, 10) === TYPE_AND_VERSION_SEL)
+          throw makeError('execution reverted', 'CALL_EXCEPTION')
+        return base.call(tx)
+      }),
+    }
+    assert.deepEqual(await read(chainWith(provider)), { finalityDepth: 1, finalitySafe: true })
   })
 
   it('ignores verifiers without a finality config', async () => {

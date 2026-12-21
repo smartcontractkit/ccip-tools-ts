@@ -89,6 +89,7 @@ import {
   type ExtraArgs,
   type FinalityAllowed,
   type FinalityRequested,
+  NO_EXECUTION_ADDRESS,
   decodeFinalityAllowed,
   encodeFinality,
   intersectFinalityAllowed,
@@ -1315,13 +1316,19 @@ export class EVMChain extends Chain<typeof ChainFamily.EVM> {
       defaultExecutor?: string
     }
 
+    const { defaultExecutor } = laneConfig
+    // The default executor participates unless absent or the no-execution sentinel stored
+    // on-chain (NO_EXECUTION_TAG left-aligned in a 20-byte address).
+    const executor =
+      defaultExecutor && defaultExecutor !== ZeroAddress && defaultExecutor !== NO_EXECUTION_ADDRESS
+        ? defaultExecutor
+        : undefined
+
     let combined: Partial<FinalityAllowed> | undefined
     for (const address of new Set([
       ...(laneConfig.laneMandatedCCVs ?? []),
       ...(laneConfig.defaultCCVs ?? []),
-      ...(laneConfig.defaultExecutor && laneConfig.defaultExecutor !== ZeroAddress
-        ? [laneConfig.defaultExecutor]
-        : []),
+      ...(executor ? [executor] : []),
     ])) {
       const finality = await this.getContractFinality(address, destChainSelector)
       if (finality) combined = intersectFinalityAllowed(combined, finality)
@@ -1332,13 +1339,20 @@ export class EVMChain extends Chain<typeof ChainFamily.EVM> {
   /**
    * Allowed finality of one lane contract. A VersionedVerifierResolver is resolved to its outbound
    * implementation first; any implementation exposing `getAllowedFinalityConfig` participates.
+   * Participants without code (e.g. sentinel or EOA addresses) contribute no constraint.
    */
   private async getContractFinality(
     address: string,
     destChainSelector: bigint,
   ): Promise<FinalityAllowed | undefined> {
     let target = address
-    const [type] = await this.typeAndVersion(target)
+    let type: string
+    try {
+      ;[type] = await this.typeAndVersion(target)
+    } catch (err) {
+      if (isError(err, 'CALL_EXCEPTION') || isError(err, 'BAD_DATA')) return undefined
+      throw err
+    }
     if (type === 'VersionedVerifierResolver') {
       const resolver = new Contract(
         target,
