@@ -1,8 +1,7 @@
-import { type BytesLike } from 'ethers'
+import type { BytesLike } from 'ethers'
 
 import {
   type BlockInfo,
-  Chain,
   type ChainContext,
   type ExecuteOpts,
   type GetBalanceOpts,
@@ -16,11 +15,12 @@ import {
   type TokenPoolConfigOpts,
   type TokenPoolRemote,
   type TokenPoolRemotesOpts,
+  Chain,
 } from '../chain.ts'
 import { CCIPNotImplementedError } from '../errors/index.ts'
-import { type ExtraArgs } from '../extra-args.ts'
+import type { ExtraArgs } from '../extra-args.ts'
 import type { LeafHasher } from '../hasher/common.ts'
-import { ChainFamily, type NetworkInfo } from '../networks.ts'
+import { type NetworkInfo, ChainFamily } from '../networks.ts'
 import { supportedChains } from '../supported-chains.ts'
 import type {
   CCIPExecution,
@@ -105,7 +105,7 @@ export class StellarChain extends Chain<typeof ChainFamily.Stellar> {
     throw new CCIPNotImplementedError('StellarChain.getTransaction')
   }
 
-  async *getLogs(_opts: LeanNumbers<LogFilter>): AsyncIterableIterator<ChainLog> {
+  getLogs(_opts: LeanNumbers<LogFilter>): AsyncIterableIterator<ChainLog> {
     throw new CCIPNotImplementedError('StellarChain.getLogs')
   }
 
