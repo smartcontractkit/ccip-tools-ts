@@ -17,10 +17,11 @@ import {
   type TokenPoolRemotesOpts,
   Chain,
 } from '../chain.ts'
-import { CCIPNotImplementedError } from '../errors/index.ts'
+import { CCIPDataFormatUnsupportedError, CCIPNotImplementedError } from '../errors/index.ts'
 import type { ExtraArgs } from '../extra-args.ts'
 import type { LeafHasher } from '../hasher/common.ts'
 import { type NetworkInfo, ChainFamily } from '../networks.ts'
+import { getAddressBytes } from '../shared/codec.ts'
 import { supportedChains } from '../supported-chains.ts'
 import type {
   CCIPExecution,
@@ -35,6 +36,7 @@ import type {
   LeanNumbers,
   WithLogger,
 } from '../types.ts'
+import { isStrkey, renderStellarAddress } from './strkey.ts'
 import type { UnsignedStellarTx } from './types.ts'
 
 /**
@@ -78,8 +80,11 @@ export class StellarChain extends Chain<typeof ChainFamily.Stellar> {
     return undefined
   }
 
-  static getAddress(_bytes: BytesLike): string {
-    throw new CCIPNotImplementedError('StellarChain.getAddress')
+  static getAddress(bytes: BytesLike): string {
+    if (typeof bytes === 'string' && isStrkey(bytes)) return bytes
+    const rendered = renderStellarAddress(getAddressBytes(bytes))
+    if (rendered == null) throw new CCIPDataFormatUnsupportedError(bytes)
+    return rendered
   }
 
   static isTxHash(v: unknown): v is string {
