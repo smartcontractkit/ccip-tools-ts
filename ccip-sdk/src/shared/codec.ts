@@ -3,6 +3,8 @@ import { Buffer } from 'buffer'
 import bs58 from 'bs58'
 import { type BytesLike, decodeBase64, getBytes, id as keccak256Utf8 } from 'ethers'
 
+import { isStrkey } from '../stellar/strkey.ts'
+
 /**
  * Pure byte/JSON/address codecs used by both `utils.ts` and the
  * `errors/index.ts` tree.
@@ -117,6 +119,10 @@ export function getAddressBytes(address: BytesLike | readonly number[]): Uint8Ar
     bytes = address
   } else if (Array.isArray(address)) {
     bytes = new Uint8Array(address)
+  } else if (typeof address === 'string' && isStrkey(address)) {
+    // Stellar strkeys (C…/G…) ride the wire as their 56-byte ASCII form, not decoded bytes.
+    // Validated before the hex/base58/base64 paths: a strkey can match their shapes too.
+    bytes = new Uint8Array(Buffer.from(address, 'utf8'))
   } else if (
     typeof address === 'string' &&
     address.match(/^((0x[0-9a-f]*)|[0-9a-f]{40,})(::.*)?$/i)
