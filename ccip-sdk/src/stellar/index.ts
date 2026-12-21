@@ -123,10 +123,7 @@ export class StellarChain extends Chain<typeof ChainFamily.Stellar> {
     throw new CCIPNotImplementedError('StellarChain.getOnRampConfig')
   }
 
-  async getOffRampConfig(
-    _offRamp: string,
-    _sourceChainSelector: bigint,
-  ): Promise<OffRampConfig> {
+  async getOffRampConfig(_offRamp: string, _sourceChainSelector: bigint): Promise<OffRampConfig> {
     throw new CCIPNotImplementedError('StellarChain.getOffRampConfig')
   }
 
@@ -184,10 +181,7 @@ export class StellarChain extends Chain<typeof ChainFamily.Stellar> {
     throw new CCIPNotImplementedError('StellarChain.getSupportedTokens')
   }
 
-  async getRegistryTokenConfig(
-    _registry: string,
-    _token: string,
-  ): Promise<RegistryTokenConfig> {
+  async getRegistryTokenConfig(_registry: string, _token: string): Promise<RegistryTokenConfig> {
     throw new CCIPNotImplementedError('StellarChain.getRegistryTokenConfig')
   }
 
