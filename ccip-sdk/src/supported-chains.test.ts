@@ -95,7 +95,7 @@ describe('supportedChains', () => {
           assert.ok(err instanceof CCIPMessageDecodeError)
           assert.match(err.message, /\(tried EVM\)$/)
           assert.deepEqual(err.context.registered, ['EVM'])
-          assert.match(err.recovery!, /unregistered family \(SVM, APTOS, SUI, TON, CANTON\)/)
+          assert.match(err.recovery!, /unregistered family \(SVM, APTOS, SUI, TON, CANTON, STELLAR\)/)
           return true
         },
       ),
