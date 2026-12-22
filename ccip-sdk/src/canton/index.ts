@@ -189,10 +189,12 @@ import type { TransferFactory } from '@chainlink/canton-contracts/splice-api-tok
 // interfaces — no direct template exercises.
 import {
   type ICCIPReceiver_Execute,
+  ICCIPReceiver,
   ICCIPReceiverView,
 } from './bindings/ccip-user-v1-1.0.0/CCIP/UserV1/Receiver/index.js'
 import {
   type ICCIPSender_Send,
+  ICCIPSender,
   ICCIPSenderView,
 } from './bindings/ccip-user-v1-1.0.0/CCIP/UserV1/Sender/index.js'
 import { packageId as ccipUserV1PackageId } from './bindings/ccip-user-v1-1.0.0/index.js'
@@ -247,8 +249,14 @@ const CCIPSenderIdentifier = CantonIdentifier.fromString(CCIPSender.templateId)
 const CCIPReceiverIdentifier = CantonIdentifier.fromString(CCIPReceiver.templateId)
 const CCIPMessageSentIdentifier = CantonIdentifier.fromString(CCIPMessageSent.templateId)
 
-// ICCIPSender/ICCIPReceiver interface IDs in package-id form — required for
-// interface ACS queries (InterfaceFilter) and interface choice exercises.
+// ICCIPSender/ICCIPReceiver interface IDs in package-name form — used when
+// submitting to the ledger (InterfaceFilters and interface choice exercises),
+// which expect `#package-name` syntax.
+const ICCIPSenderIdentifier = CantonIdentifier.fromString(ICCIPSender.templateId)
+const ICCIPReceiverIdentifier = CantonIdentifier.fromString(ICCIPReceiver.templateId)
+// The same interface IDs in package-id form — only for matching against
+// interface views (CreatedEvent.interfaceViews[].interfaceId), which carry the
+// packageId, not the package name.
 const ICCIPSenderIdentifier_PkgId = CantonIdentifier.fromString(
   `${ccipUserV1PackageId}:CCIP.UserV1.Sender:ICCIPSender`,
 )
@@ -814,7 +822,7 @@ export class CantonChain extends Chain<typeof ChainFamily.Canton> {
 
     const exerciseCommand = {
       ExerciseCommand: {
-        templateId: ICCIPSenderIdentifier_PkgId.toString(),
+        templateId: ICCIPSenderIdentifier.toString(),
         contractId: senderContractId,
         choice: 'ICCIPSender_GetFee',
         choiceArgument: getFeeArgs,
@@ -1286,7 +1294,7 @@ export class CantonChain extends Chain<typeof ChainFamily.Canton> {
     // (CCIPSender, GlobalTokenSenderReceiver, or any other ICCIPSender implementation)
     const exerciseCommand = {
       ExerciseCommand: {
-        templateId: ICCIPSenderIdentifier_PkgId.toString(),
+        templateId: ICCIPSenderIdentifier.toString(),
         contractId: senderContractId,
         choice: 'ICCIPSender_Send',
         choiceArgument: sendArgs,
@@ -1604,7 +1612,7 @@ export class CantonChain extends Chain<typeof ChainFamily.Canton> {
     // conforming receiver contract works — including the GlobalTokenSenderReceiver)
     const exerciseCommand = {
       ExerciseCommand: {
-        templateId: ICCIPReceiverIdentifier_PkgId.toString(),
+        templateId: ICCIPReceiverIdentifier.toString(),
         contractId: receiver.contractId,
         choice: 'ICCIPReceiver_Execute',
         choiceArgument: executeArgs,
@@ -1969,11 +1977,14 @@ export class CantonChain extends Chain<typeof ChainFamily.Canton> {
 
   /**
    * List all active contracts implementing the given interface that are visible
-   * to the active party, with their decoded interface views. Contracts whose
-   * interface view is missing or fails to decode are skipped (with a warning).
+   * to the active party, with their decoded interface views. The ACS query
+   * filters by the interface ID in package-name form; the returned interface
+   * views are matched by the package-id form. Contracts whose interface view
+   * is missing or fails to decode are skipped (with a warning).
    */
   private async listInterfaceImplementations<View>(
     interfaceId: CantonIdentifier,
+    interfaceIdPkgId: CantonIdentifier,
     viewDecoder: damlTypes.Serializable<View>,
   ): Promise<{ contractId: string; view: View; createdAtOffset?: number }[]> {
     const contracts = await listActiveContractsByInterfaceId(
@@ -1987,7 +1998,7 @@ export class CantonChain extends Chain<typeof ChainFamily.Canton> {
       const created = contract.createdEvent
       const viewRaw = created.interfaceViews?.find((interfaceView) => {
         try {
-          return CantonIdentifier.fromString(interfaceView.interfaceId).equal(interfaceId)
+          return CantonIdentifier.fromString(interfaceView.interfaceId).equal(interfaceIdPkgId)
         } catch {
           return false
         }
@@ -2030,13 +2041,18 @@ export class CantonChain extends Chain<typeof ChainFamily.Canton> {
     View extends { owner: string; instanceId: string },
   >(
     interfaceId: CantonIdentifier,
+    interfaceIdPkgId: CantonIdentifier,
     viewDecoder: damlTypes.Serializable<View>,
     instanceAddress: string,
   ): Promise<string> {
     const target = instanceAddress.includes('@')
       ? hashedRawInstanceAddress(instanceAddress)
       : normalizeHex(instanceAddress)
-    const impls = await this.listInterfaceImplementations(interfaceId, viewDecoder)
+    const impls = await this.listInterfaceImplementations(
+      interfaceId,
+      interfaceIdPkgId,
+      viewDecoder,
+    )
     let match: { contractId: string; createdAtOffset?: number } | null = null
     for (const impl of impls) {
       const got = hashedRawInstanceAddress(`${impl.view.instanceId}@${impl.view.owner}`)
@@ -2250,6 +2266,7 @@ export class CantonChain extends Chain<typeof ChainFamily.Canton> {
   ): Promise<{ contractId: string; disclosedContracts?: DisclosedContract[] }> {
     if (!selector) {
       const impls = await this.listInterfaceImplementations(
+        ICCIPSenderIdentifier,
         ICCIPSenderIdentifier_PkgId,
         ICCIPSenderView,
       )
@@ -2268,6 +2285,7 @@ export class CantonChain extends Chain<typeof ChainFamily.Canton> {
       case 'instanceAddress':
         return {
           contractId: await this.findInterfaceContractByInstanceAddress(
+            ICCIPSenderIdentifier,
             ICCIPSenderIdentifier_PkgId,
             ICCIPSenderView,
             selector.value,
@@ -2405,6 +2423,7 @@ export class CantonChain extends Chain<typeof ChainFamily.Canton> {
       case 'instanceAddress':
         return {
           contractId: await this.findInterfaceContractByInstanceAddress(
+            ICCIPReceiverIdentifier,
             ICCIPReceiverIdentifier_PkgId,
             ICCIPReceiverView,
             selector.value,
@@ -2466,6 +2485,7 @@ export class CantonChain extends Chain<typeof ChainFamily.Canton> {
     ccvs: readonly CantonAddress[],
   ): Promise<string | undefined> {
     const impls = await this.listInterfaceImplementations(
+      ICCIPReceiverIdentifier,
       ICCIPReceiverIdentifier_PkgId,
       ICCIPReceiverView,
     )
