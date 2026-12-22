@@ -181,8 +181,8 @@ export type {
 } from './canton/index.ts'
 export type { CantonRpcProvider } from './canton/types.ts'
 export {
-  CantonJsonRpcProvider,
   type CantonContractSelector,
+  CantonJsonRpcProvider,
   parseContractSelector,
   parsePartyId,
 } from './canton/index.ts'
