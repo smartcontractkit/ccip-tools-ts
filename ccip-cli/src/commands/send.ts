@@ -35,6 +35,7 @@ import {
   jsonParse,
   jsonStringify,
   networkInfo,
+  parseContractSelector,
 } from '@chainlink/ccip-sdk/src/index.ts'
 import { type BytesLike, AbiCoder, formatUnits, randomBytes, toUtf8Bytes } from 'ethers'
 import type { Argv } from 'yargs'
@@ -141,6 +142,11 @@ export const builder = (yargs: Argv) =>
         describe:
           'Extra args to pass in the message: key=value (value parsed as JSON with bigint support, fallback to string; repeated keys become arrays)',
         example: '-x ccvs=["0xvalue1","0xvalue2"] --extra=finality=safe',
+      },
+      'sender-contract': {
+        type: 'string',
+        describe:
+          'Canton source: select the sender contract that orchestrates the send — a contract ID (#…), an instance address (instanceId@party or hashed hex), or "global" for the Chainlink-operated GlobalTokenSenderReceiver (pure token transfers only). When omitted, the first active ICCIPSender implementation is used (or a CCIPSender is deployed automatically).',
       },
       'only-get-fee': {
         type: 'boolean',
@@ -322,6 +328,10 @@ async function sendMessage(
         : { gasLimit: BigInt(argv.gasLimit) }),
     ...(!!argv.tokenReceiver && { tokenReceiver: argv.tokenReceiver }),
     ...(!!accounts && { accounts, accountIsWritableBitmap }), // accounts also used as Sui receiverObjectIds
+    ...(destNetwork.family === ChainFamily.Canton &&
+      argv.senderContract != null && {
+        senderContract: parseContractSelector(argv.senderContract),
+      }),
     ...parseExtraArgs(argv.extra),
   }
 

@@ -33,8 +33,9 @@ import {
   estimateReceiveExecution,
   isSupportedTxHash,
   jsonStringify,
+  parseContractSelector,
 } from '@chainlink/ccip-sdk/src/index.ts'
-import { hexlify, isHexString } from 'ethers'
+import { isHexString } from 'ethers'
 import type { Argv } from 'yargs'
 
 import type { GlobalOpts } from '../index.ts'
@@ -129,10 +130,10 @@ export const builder = (yargs: Argv) =>
         string: true,
         example: '--receiver-object-ids 0xabc... 0xdef...',
       },
-      receiver: {
+      'receiver-contract': {
         type: 'string',
         describe:
-          'Canton destination: CCIPReceiver contract ID, party ID (hint::1220…), or keccak256(party) from the message receiver field. Defaults to the message receiver when executing on Canton.',
+          'Canton destination: select the receiver contract that executes the message — a contract ID (#…), an instance address (instanceId@party or hashed hex), or "global" for the Chainlink-operated GlobalTokenSenderReceiver (pure token transfers only). When omitted, the receiver is resolved automatically from the message finality and required CCVs.',
       },
     })
 
@@ -335,16 +336,14 @@ async function manualExec(
     'on network',
     dest.network.name,
   )
-  const messageReceiver =
-    typeof request.message.receiver === 'string'
-      ? request.message.receiver
-      : hexlify(request.message.receiver)
-
   const receipt = await dest.execute({
     ...argv,
     wallet,
     ...(inputs ?? { messageId: request.message.messageId }),
-    receiver: argv.receiver ?? messageReceiver,
+    receiverContract:
+      dest.network.family === ChainFamily.Canton && argv.receiverContract != null
+        ? parseContractSelector(argv.receiverContract)
+        : undefined,
   })
 
   switch (argv.format) {

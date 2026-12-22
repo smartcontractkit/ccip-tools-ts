@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+- SDK (Canton): sender/receiver contracts are driven through the new `ICCIPSender`/`ICCIPReceiver` interfaces instead of the `CCIPSender`/`CCIPReceiver` templates, and can be selected explicitly: `CantonExtraArgsV1.senderContract` (sends/fee quotes) and the Canton `receiverContract` execute option accept a contract ID (used as-is), an instance address (raw or hashed; resolved by matching `ICCIPSender`/`ICCIPReceiver` implementations), or `{ type: 'global' }` for the Chainlink-operated GlobalTokenSenderReceiver — which only supports pure token transfers (its disclosures are fetched from the EDS `GET /ccip/v1/global/tokenSenderReceiver`). Without a selector, the behavior is unchanged (first active `ICCIPSender`/matching `ICCIPReceiver` implementation, auto-creating `CCIPSender`/`CCIPReceiver` as before; `ccipSenderCid` still works as a contract ID)
+- SDK: `ExecuteOpts.receiver` (Canton) removed — it was never used beyond a debug log; use `receiverContract` instead
+- CLI: `send` takes `--sender-contract` and `manual-exec` takes `--receiver-contract` (both Canton: contract ID, instance address, or `global`), replacing the never-functional `manual-exec --receiver` flag
+
 ## [1.19.0] - 2026-12-14
 
 - SDK (EVM): `getLaneFeatures` reads `getAllowedFinalityConfig` from the lane's CCVs and default executor, and intersects them with the token pool's finality: safe stays allowed only when all allow it, and a zero depth on any side disables non-zero depths

@@ -10,11 +10,12 @@ import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
 
 import './quiet-template-registration.ts'
-import { CCIPSender } from '@chainlink/canton-contracts/ccip-sender-v2-2.1.0/CCIP/CCIPSender'
 
 import { CCIPErrorCode } from '../errors/index.ts'
 import type { AnyMessage } from '../types.ts'
 import { RawInstanceAddress, parsePartyId } from './addressCodec.ts'
+import { packageId as ccipUserV1PackageId } from './bindings/ccip-user-v1-1.0.0/index.js'
+import { hashedRawInstanceAddress } from './ccv-addresses.ts'
 import { CantonChain } from './index.ts'
 
 const silentLogger = { debug: () => {}, info: () => {}, warn: () => {}, error: () => {} }
@@ -64,6 +65,8 @@ type EdsOptions = {
   tokenPoolResponse?: Record<string, unknown>
   /** Raw instance address returned by the TokenAdminRegistry lookup. */
   tokenPoolAddress?: string
+  /** Response for the `GET /ccip/v1/global/tokenSenderReceiver` endpoint. */
+  gtsrResponse?: Record<string, unknown>
 }
 
 function edsProvider(response: EdsSendResponse, calls: EdsCall[], options: EdsOptions = {}) {
@@ -76,22 +79,81 @@ function edsProvider(response: EdsSendResponse, calls: EdsCall[], options: EdsOp
       })
       return { data, error: undefined }
     }
+  const get = async (path: string, init?: { params?: unknown }) => {
+    calls.push({ path, body: { params: init?.params } as Record<string, unknown> })
+    if (path === '/ccip/v1/global/tokenSenderReceiver') {
+      return { data: options.gtsrResponse ?? gtsrResponse(), error: undefined }
+    }
+    return { data: { rawInstanceAddress: options.tokenPoolAddress }, error: undefined }
+  }
 
   return {
-    ccipClientFor: () => ({
-      POST: post(response),
-      GET: async (path: string, init?: { params?: unknown }) => {
-        calls.push({ path, body: { params: init?.params } as Record<string, unknown> })
-        return { data: { rawInstanceAddress: options.tokenPoolAddress }, error: undefined }
-      },
-    }),
+    ccipClientFor: () => ({ POST: post(response), GET: get }),
     ccvClientFor: () => ({ POST: post(options.ccvResponse) }),
     executorClientFor: () => ({ POST: post(options.executorResponse) }),
     tokenPoolClientFor: () => ({ POST: post(options.tokenPoolResponse) }),
   }
 }
 
-function chainWith(eds: unknown, ccvs: readonly RawInstanceAddress[] = []): CantonChain {
+/** Static GTSR disclosure blob as served by `GET /ccip/v1/global/tokenSenderReceiver`. */
+function gtsrResponse(overrides: Record<string, unknown> = {}) {
+  return {
+    contractId: '#gtsr-cid',
+    instanceAddress: '0xgtsr',
+    rawInstanceAddress: `gtsr-1@${CCIP_PARTY}`,
+    disclosedContracts: [
+      {
+        templateId: 'gtsr-tpl',
+        contractId: 'gtsr-disclosed',
+        createdEventBlob: 'blob',
+        synchronizerId: 'sync',
+      },
+    ],
+    ...overrides,
+  }
+}
+
+/** A fake ledgerApiClient returning active contracts with decoded interface views. */
+function ledgerApiWith(entries: Array<Record<string, unknown>>) {
+  return {
+    getLedgerEnd: async () => ({ offset: 100 }),
+    getActiveContracts: async () => entries,
+  }
+}
+
+/** An active contract implementing `ICCIPSender` at the given instance address parts. */
+function iccipSenderContract(
+  contractId: string,
+  view: { owner: string; instanceId: string },
+  offset = 10,
+) {
+  return {
+    contractEntry: {
+      JsActiveContract: {
+        synchronizerId: 'sync-1',
+        createdEvent: {
+          offset,
+          contractId,
+          templateId: '#pkg:CCIP.CCIPSender:CCIPSender',
+          createdEventBlob: `blob-${contractId}`,
+          signatories: [view.owner],
+          interfaceViews: [
+            {
+              interfaceId: `${ccipUserV1PackageId}:CCIP.UserV1.Sender:ICCIPSender`,
+              viewValue: { ...view, context: { values: {} } },
+            },
+          ],
+        },
+      },
+    },
+  }
+}
+
+function chainWith(
+  eds: unknown,
+  ccvs: readonly RawInstanceAddress[] = [],
+  ledgerApiClient?: unknown,
+): CantonChain {
   return Object.assign(Object.create(CantonChain.prototype), {
     logger: silentLogger,
     activeParty: ACTIVE_PARTY,
@@ -99,6 +161,7 @@ function chainWith(eds: unknown, ccvs: readonly RawInstanceAddress[] = []): Cant
     nativeToken: { instrumentId: NATIVE_TOKEN, symbol: 'CC', decimals: 10 },
     ccvs,
     edsClientProvider: eds,
+    ledgerApiClient,
   }) as CantonChain
 }
 
@@ -138,6 +201,7 @@ type ExerciseCommand = {
     contractId: string
     choice: string
     choiceArgument: {
+      caller: string
       destinationChainSelector: string
       message: {
         receiver: string
@@ -177,7 +241,7 @@ function exerciseOf(unsigned: { commands: { commands: readonly unknown[] } }): E
 }
 
 describe('CantonChain.generateUnsignedSendMessage', () => {
-  it('builds the CCIPSender.Send command with the resolved disclosures', async () => {
+  it('builds the ICCIPSender.Send command with the resolved disclosures', async () => {
     const calls: EdsCall[] = []
     const response = sendResponse()
     const chain = chainWith(edsProvider(response, calls))
@@ -192,11 +256,12 @@ describe('CantonChain.generateUnsignedSendMessage', () => {
     assert.deepEqual(unsigned.commands.disclosedContracts, response.disclosedContracts)
 
     const { ExerciseCommand } = exerciseOf(unsigned)
-    assert.equal(ExerciseCommand.templateId, CCIPSender.templateId)
+    assert.match(ExerciseCommand.templateId, /:CCIP\.UserV1\.Sender:ICCIPSender$/)
     assert.equal(ExerciseCommand.contractId, 'sender-cid')
-    assert.equal(ExerciseCommand.choice, 'Send')
+    assert.equal(ExerciseCommand.choice, 'ICCIPSender_Send')
 
     const args = ExerciseCommand.choiceArgument
+    assert.equal(args.caller, ACTIVE_PARTY)
     assert.equal(args.destinationChainSelector, DEST_CHAIN_SELECTOR.toString())
     assert.equal(args.message.receiver, 'ab'.repeat(32))
     assert.equal(args.message.payload, 'deadbeef')
@@ -511,6 +576,192 @@ describe('CantonChain.generateUnsignedSendMessage', () => {
         assert.equal((error as { code?: string }).code, CCIPErrorCode.CANTON_API_ERROR)
         assert.match((error as Error).message, /failed to fetch CCIP send disclosures/)
         assert.match((error as Error).message, /eds unavailable/)
+        return true
+      },
+    )
+  })
+
+  it('uses the senderContract contractId selector as-is', async () => {
+    const chain = chainWith(edsProvider(sendResponse(), []))
+
+    const unsigned = await chain.generateUnsignedSendMessage(
+      sendOpts({ extraArgs: { senderContract: { type: 'contractId', value: '#custom-sender' } } }),
+    )
+
+    const { ExerciseCommand } = exerciseOf(unsigned)
+    assert.equal(ExerciseCommand.contractId, '#custom-sender')
+    assert.equal(ExerciseCommand.choice, 'ICCIPSender_Send')
+  })
+
+  it('prefers senderContract over the legacy ccipSenderCid', async () => {
+    const chain = chainWith(edsProvider(sendResponse(), []))
+
+    const unsigned = await chain.generateUnsignedSendMessage(
+      sendOpts({
+        extraArgs: {
+          ccipSenderCid: 'legacy-sender-cid',
+          senderContract: { type: 'contractId', value: '#custom-sender' },
+        },
+      }),
+    )
+
+    assert.equal(exerciseOf(unsigned).ExerciseCommand.contractId, '#custom-sender')
+  })
+
+  it('resolves an ICCIPSender implementation by raw instance address', async () => {
+    const owner = `senderOwner::1220${'56'.repeat(32)}`
+    const ledgerApiClient = ledgerApiWith([
+      iccipSenderContract('#impl-1', { owner, instanceId: 'sender-1' }, 10),
+      iccipSenderContract('#impl-2', { owner, instanceId: 'sender-2' }, 20),
+    ])
+    const chain = chainWith(edsProvider(sendResponse(), []), [], ledgerApiClient)
+
+    const unsigned = await chain.generateUnsignedSendMessage(
+      sendOpts({
+        extraArgs: {
+          ccipSenderCid: undefined,
+          senderContract: { type: 'instanceAddress', value: `sender-2@${owner}` },
+        },
+      }),
+    )
+
+    assert.equal(exerciseOf(unsigned).ExerciseCommand.contractId, '#impl-2')
+  })
+
+  it('resolves an ICCIPSender implementation by hashed instance address', async () => {
+    const owner = `senderOwner::1220${'56'.repeat(32)}`
+    const ledgerApiClient = ledgerApiWith([
+      iccipSenderContract('#impl-1', { owner, instanceId: 'sender-1' }, 10),
+    ])
+    const chain = chainWith(edsProvider(sendResponse(), []), [], ledgerApiClient)
+    const hashed = `0x${hashedRawInstanceAddress(`sender-1@${owner}`)}`
+
+    const unsigned = await chain.generateUnsignedSendMessage(
+      sendOpts({
+        extraArgs: {
+          ccipSenderCid: undefined,
+          senderContract: { type: 'instanceAddress', value: hashed },
+        },
+      }),
+    )
+
+    assert.equal(exerciseOf(unsigned).ExerciseCommand.contractId, '#impl-1')
+  })
+
+  it('rejects an instance-address selector with no matching implementation', async () => {
+    const ledgerApiClient = ledgerApiWith([])
+    const chain = chainWith(edsProvider(sendResponse(), []), [], ledgerApiClient)
+
+    await assert.rejects(
+      () =>
+        chain.generateUnsignedSendMessage(
+          sendOpts({
+            extraArgs: {
+              ccipSenderCid: undefined,
+              senderContract: { type: 'instanceAddress', value: `missing@${ACTIVE_PARTY}` },
+            },
+          }),
+        ),
+      (error: unknown) => {
+        assert.equal((error as { code?: string }).code, CCIPErrorCode.ADDRESS_INVALID)
+        assert.match((error as Error).message, /no active ICCIPSender implementation matches/)
+        return true
+      },
+    )
+  })
+
+  it('falls back to the first ICCIPSender implementation when no selector is given', async () => {
+    const ledgerApiClient = ledgerApiWith([
+      iccipSenderContract('#impl-1', { owner: ACTIVE_PARTY, instanceId: 'sender-1' }, 10),
+    ])
+    const chain = chainWith(edsProvider(sendResponse(), []), [], ledgerApiClient)
+
+    const unsigned = await chain.generateUnsignedSendMessage(
+      sendOpts({ extraArgs: { ccipSenderCid: undefined } }),
+    )
+
+    assert.equal(exerciseOf(unsigned).ExerciseCommand.contractId, '#impl-1')
+  })
+
+  it('uses the GlobalTokenSenderReceiver for pure token transfers', async () => {
+    const calls: EdsCall[] = []
+    const chain = chainWith(
+      edsProvider(sendResponse(), calls, {
+        tokenPoolAddress: `pool-1@poolOwner::1220${'9a'.repeat(32)}`,
+        tokenPoolResponse: {
+          requiredCCVs: [],
+          disclosedContracts: [{ templateId: 'pool-tpl', contractId: 'pool-disclosed' }],
+          contractId: 'pool-cid',
+          contextData: { values: { pool: true } },
+        },
+      }),
+    )
+
+    const unsigned = await chain.generateUnsignedSendMessage(
+      sendOpts({
+        extraArgs: {
+          senderContract: { type: 'global' },
+          tokenTransferHoldingCids: ['token-holding-1'],
+        },
+        message: {
+          data: '0x',
+          tokenAmounts: [{ token: NATIVE_TOKEN, amount: 1_000n }],
+        },
+      }),
+    )
+
+    const { ExerciseCommand } = exerciseOf(unsigned)
+    assert.equal(ExerciseCommand.contractId, '#gtsr-cid')
+    assert.equal(ExerciseCommand.choice, 'ICCIPSender_Send')
+    assert.equal((ExerciseCommand.choiceArgument as { caller: string }).caller, ACTIVE_PARTY)
+
+    // The GTSR's static disclosure blob is included in the command disclosures.
+    assert.ok(
+      (unsigned.commands.disclosedContracts ?? []).some(
+        (disclosure) => (disclosure as { contractId?: string }).contractId === 'gtsr-disclosed',
+      ),
+    )
+    // The GTSR lookup hit the EDS.
+    assert.ok(calls.some((call) => call.path === '/ccip/v1/global/tokenSenderReceiver'))
+  })
+
+  it('rejects the GlobalTokenSenderReceiver for payload-bearing sends', async () => {
+    const chain = chainWith(edsProvider(sendResponse(), []))
+
+    await assert.rejects(
+      () =>
+        chain.generateUnsignedSendMessage(
+          sendOpts({ extraArgs: { senderContract: { type: 'global' } } }),
+        ),
+      (error: unknown) => {
+        assert.equal((error as { code?: string }).code, CCIPErrorCode.METHOD_UNSUPPORTED)
+        assert.match((error as Error).message, /only supports pure token transfers/)
+        return true
+      },
+    )
+  })
+
+  it('rejects the GlobalTokenSenderReceiver with a non-zero explicit gas limit', async () => {
+    const chain = chainWith(edsProvider(sendResponse(), []))
+
+    await assert.rejects(
+      () =>
+        chain.generateUnsignedSendMessage(
+          sendOpts({
+            extraArgs: {
+              senderContract: { type: 'global' },
+              gasLimit: 100n,
+              tokenTransferHoldingCids: ['token-holding-1'],
+            },
+            message: {
+              data: '0x',
+              tokenAmounts: [{ token: NATIVE_TOKEN, amount: 1_000n }],
+            },
+          }),
+        ),
+      (error: unknown) => {
+        assert.equal((error as { code?: string }).code, CCIPErrorCode.METHOD_UNSUPPORTED)
+        assert.match((error as Error).message, /requires a zero gas limit/)
         return true
       },
     )

@@ -6,9 +6,9 @@
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
 
-import type { Send } from '@chainlink/canton-contracts/ccip-sender-v2-2.1.0/CCIP/CCIPSender'
 import { encodeBase64 } from 'ethers'
 
+import type { ICCIPSender_Send } from './bindings/ccip-user-v1-1.0.0/CCIP/UserV1/Sender/index.js'
 import { CantonChain } from './index.ts'
 
 const OWNER = 'sender::1220ab'
@@ -37,7 +37,7 @@ function stringField(fieldNumber: number, text: string): number[] {
 /** A PreparedTransaction with a GetFee exercise returning the given numerics. */
 function preparedTransaction(numerics: Array<[string, string]>): Uint8Array {
   return preparedTransactionFromNodes([
-    transactionNode(CCIP_SENDER_CID, 'GetFee', getResultValue(numerics)),
+    transactionNode(CCIP_SENDER_CID, 'ICCIPSender_GetFee', getResultValue(numerics)),
   ])
 }
 
@@ -50,7 +50,9 @@ function preparedTransactionUnlabeled(numerics: string[]): Uint8Array {
       field(2, field(2, field(6, [...new TextEncoder().encode(numeric)]))),
     ),
   )
-  return preparedTransactionFromNodes([transactionNode(CCIP_SENDER_CID, 'GetFee', resultValue)])
+  return preparedTransactionFromNodes([
+    transactionNode(CCIP_SENDER_CID, 'ICCIPSender_GetFee', resultValue),
+  ])
 }
 
 /** Daml Value { 14: Record { 2: RecordField { 1: label, 2: Value { 6: numeric } } } }. */
@@ -100,7 +102,7 @@ const SEND_ARGS = {
   executorInput: null,
   context: { values: {} },
   feeTokenInput: { senderInputCids: [] },
-} as unknown as Send
+} as unknown as ICCIPSender_Send
 
 function chainWith(preparedTransactionB64?: string): {
   chain: CantonChain
@@ -126,7 +128,7 @@ function chainWith(preparedTransactionB64?: string): {
   ).buildSendChoiceArgs = async () => ({
     sendArgs: SEND_ARGS,
     disclosedContracts: [{ contractId: CCIP_SENDER_CID } as never],
-    ccipSenderCid: CCIP_SENDER_CID,
+    senderContractId: CCIP_SENDER_CID,
   })
   return { chain, prepareRequests }
 }
@@ -179,9 +181,9 @@ describe('CantonChain.getFee', () => {
         }
       }>
     )[0]!.ExerciseCommand!
-    assert.equal(command.choice, 'GetFee')
+    assert.equal(command.choice, 'ICCIPSender_GetFee')
     assert.equal(command.contractId, CCIP_SENDER_CID)
-    assert.match(command.templateId, /CCIP\.CCIPSender:CCIPSender$/)
+    assert.match(command.templateId, /CCIP\.UserV1\.Sender:ICCIPSender$/)
 
     const choiceArgument = command.choiceArgument as Record<string, unknown>
     assert.ok(!('feeTokenInput' in choiceArgument))
@@ -199,7 +201,7 @@ describe('CantonChain.getFee', () => {
 
   it('ignores nested same-name exercises on other contracts', async () => {
     // A nested CrossChainVerifier-style GetFee on another contract, listed
-    // before the root CCIPSender.GetFee exercise (nested nodes come first).
+    // before the root ICCIPSender.GetFee exercise (nested nodes come first).
     const verifierQuote = getResultValue([
       ['ccvInstanceId', 'committeeverifier-pttst'],
       ['feeUSDCents', '0.'],
@@ -207,10 +209,10 @@ describe('CantonChain.getFee', () => {
     const { chain } = chainWith(
       encodeBase64(
         preparedTransactionFromNodes([
-          transactionNode('#verifier-cid', 'GetFee', verifierQuote),
+          transactionNode('#verifier-cid', 'ICCIPSender_GetFee', verifierQuote),
           transactionNode(
             CCIP_SENDER_CID,
-            'GetFee',
+            'ICCIPSender_GetFee',
             getResultValue([['feeTokenAmount', '3.3999999999']]),
           ),
         ]),
@@ -233,7 +235,7 @@ describe('CantonChain.getFee', () => {
     const { chain } = chainWith(
       encodeBase64(
         preparedTransactionFromNodes([
-          transactionNode(CCIP_SENDER_CID, 'GetFee', nonNumericResult),
+          transactionNode(CCIP_SENDER_CID, 'ICCIPSender_GetFee', nonNumericResult),
         ]),
       ),
     )
