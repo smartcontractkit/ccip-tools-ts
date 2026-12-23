@@ -33,7 +33,7 @@ Error.stackTraceLimit = 50 // show more stack frames for better debugging
 
 // generate:nofail
 // `const VERSION = '${require('./package.json').version}-${require('child_process').execSync('git rev-parse --short HEAD').toString().trim()}'`
-const VERSION = '1.19.0-f72a9d10'
+const VERSION = '1.19.0-80b62d39'
 // generate:end
 
 const require = createRequire(import.meta.url)

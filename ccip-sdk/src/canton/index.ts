@@ -16,6 +16,7 @@ import {
   Chain,
 } from '../chain.ts'
 import {
+  CCIPArgumentInvalidError,
   CCIPChainNotFoundError,
   CCIPError,
   CCIPErrorCode,
@@ -91,6 +92,7 @@ import {
   formatCantonLinkFeeToken,
   resolveCantonSendGasLimit,
 } from './defaults.ts'
+import { isEncodedMessagePureTokenTransfer } from './encoded-message.ts'
 import {
   getCreatedEventFromTransaction,
   getInterfaceCreatedEventFromTransaction,
@@ -98,12 +100,14 @@ import {
 import { receiverFinalityMatches } from './receiver-finality.ts'
 import {
   type CantonActiveContract,
+  type CantonContractSelector,
   type CantonCreatedContract,
   type CantonExtraArgsV1,
   type CantonRpcProvider,
   type CantonTokenInfo,
   type UnsignedCantonTx,
   CantonIdentifier,
+  parseContractSelector,
 } from './types.ts'
 import { isCantonUpdateId } from './update-id.ts'
 
@@ -115,10 +119,12 @@ export type {
 } from './clients/ledger-api/client.ts'
 export type {
   CantonActiveContract,
+  CantonContractSelector,
   CantonCreatedContract,
   CantonExtraArgsV1,
   UnsignedCantonTx,
 } from './types.ts'
+export { parseContractSelector } from './types.ts'
 export { decodeDamlRecord, extractFieldValue, extractRecordField } from './daml-parse.ts'
 export {
   INSTANCE_ADDRESS_LENGTH,
@@ -165,24 +171,33 @@ import {
 import type { ICrossChainVerifier } from '@chainlink/canton-contracts/ccip-extension-api-v2-2.0.0/CCIP/InterfacesV2/CrossChainVerifier'
 import type { IExecutor } from '@chainlink/canton-contracts/ccip-extension-api-v2-2.0.0/CCIP/InterfacesV2/Executor'
 import type { ITokenPool } from '@chainlink/canton-contracts/ccip-extension-api-v2-2.0.0/CCIP/InterfacesV2/TokenPool'
-import {
-  type Execute,
-  CCIPReceiver,
-} from '@chainlink/canton-contracts/ccip-receiver-v2-2.1.0/CCIP/CCIPReceiver'
+import { CCIPReceiver } from '@chainlink/canton-contracts/ccip-receiver-v2-2.1.0/CCIP/CCIPReceiver'
 import {
   type CreateRouter,
   PerPartyRouterFactory,
 } from '@chainlink/canton-contracts/ccip-runtime-v2-2.1.1/CCIP/RuntimeV2/PerPartyRouter'
-import {
-  type Send,
-  CCIPSender,
-} from '@chainlink/canton-contracts/ccip-sender-v2-2.1.0/CCIP/CCIPSender'
+import { CCIPSender } from '@chainlink/canton-contracts/ccip-sender-v2-2.1.0/CCIP/CCIPSender'
 import {
   Holding,
   HoldingView,
 } from '@chainlink/canton-contracts/splice-api-token-holding-v1-1.0.0/Splice/Api/Token/HoldingV1'
 import type { ChoiceContext } from '@chainlink/canton-contracts/splice-api-token-metadata-v1-1.0.0/Splice/Api/Token/MetadataV1'
 import type { TransferFactory } from '@chainlink/canton-contracts/splice-api-token-transfer-instruction-v1-1.0.0/Splice/Api/Token/TransferInstructionV1'
+
+// Vendored bindings for the ccip-user-v1 package (ICCIPSender/ICCIPReceiver
+// interfaces). All sender/receiver choice executions go through these
+// interfaces — no direct template exercises.
+import {
+  type ICCIPReceiver_Execute,
+  ICCIPReceiver,
+  ICCIPReceiverView,
+} from './bindings/ccip-user-v1-1.0.0/CCIP/UserV1/Receiver/index.js'
+import {
+  type ICCIPSender_Send,
+  ICCIPSender,
+  ICCIPSenderView,
+} from './bindings/ccip-user-v1-1.0.0/CCIP/UserV1/Sender/index.js'
+import { packageId as ccipUserV1PackageId } from './bindings/ccip-user-v1-1.0.0/index.js'
 
 // Authentication providers (OAuth 2.0: static, clientCredentials, authorizationCode protocol helpers)
 export {
@@ -233,6 +248,21 @@ const PerPartyRouterFactoryIdentifier = CantonIdentifier.fromString(
 const CCIPSenderIdentifier = CantonIdentifier.fromString(CCIPSender.templateId)
 const CCIPReceiverIdentifier = CantonIdentifier.fromString(CCIPReceiver.templateId)
 const CCIPMessageSentIdentifier = CantonIdentifier.fromString(CCIPMessageSent.templateId)
+
+// ICCIPSender/ICCIPReceiver interface IDs in package-name form — used when
+// submitting to the ledger (InterfaceFilters and interface choice exercises),
+// which expect `#package-name` syntax.
+const ICCIPSenderIdentifier = CantonIdentifier.fromString(ICCIPSender.templateId)
+const ICCIPReceiverIdentifier = CantonIdentifier.fromString(ICCIPReceiver.templateId)
+// The same interface IDs in package-id form — only for matching against
+// interface views (CreatedEvent.interfaceViews[].interfaceId), which carry the
+// packageId, not the package name.
+const ICCIPSenderIdentifier_PkgId = CantonIdentifier.fromString(
+  `${ccipUserV1PackageId}:CCIP.UserV1.Sender:ICCIPSender`,
+)
+const ICCIPReceiverIdentifier_PkgId = CantonIdentifier.fromString(
+  `${ccipUserV1PackageId}:CCIP.UserV1.Receiver:ICCIPReceiver`,
+)
 
 const HoldingIdentifier_PkgId = CantonIdentifier.fromString(
   '718a0f77e505a8de22f188bd4c87fe74101274e9d4cb1bfac7d09aec7158d35b:Splice.Api.Token.HoldingV1:Holding',
@@ -416,6 +446,7 @@ export class CantonChain extends Chain<typeof ChainFamily.Canton> {
         'CantonChain.fromProvider: Unable to resolve indexer URL',
       )
     }
+    logger.debug(`Using indexer URL ${indexerUrl} for network ${activeNetwork.networkId}`)
 
     return new this(
       provider,
@@ -517,6 +548,7 @@ export class CantonChain extends Chain<typeof ChainFamily.Canton> {
    * @returns A {@link ChainTransaction} with events mapped to logs.
    */
   async getTransaction(hash: string): Promise<ChainTransaction> {
+    this.logger.debug(`CantonChain.getTransaction: fetching update by ID ${hash}`)
     const response = await this.ledgerApiClient.getUpdateById(hash, this.transactionUpdateFormat())
     if (!response.update) {
       throw new CCIPError(
@@ -782,7 +814,7 @@ export class CantonChain extends Chain<typeof ChainFamily.Canton> {
    */
   async getFee(opts: Parameters<Chain['getFee']>[0]): Promise<bigint> {
     const sender = this.activeParty
-    const { sendArgs, disclosedContracts, ccipSenderCid } = await this.buildSendChoiceArgs({
+    const { sendArgs, disclosedContracts, senderContractId } = await this.buildSendChoiceArgs({
       ...opts,
       sender,
     })
@@ -792,9 +824,9 @@ export class CantonChain extends Chain<typeof ChainFamily.Canton> {
 
     const exerciseCommand = {
       ExerciseCommand: {
-        templateId: CCIPSenderIdentifier.toString(),
-        contractId: ccipSenderCid,
-        choice: 'GetFee',
+        templateId: ICCIPSenderIdentifier.toString(),
+        contractId: senderContractId,
+        choice: 'ICCIPSender_GetFee',
         choiceArgument: getFeeArgs,
       },
     }
@@ -815,7 +847,11 @@ export class CantonChain extends Chain<typeof ChainFamily.Canton> {
       packageIdSelectionPreference: [],
     })
 
-    const result = findExerciseResult(prepareResponse.preparedTransaction, 'GetFee', ccipSenderCid)
+    const result = findExerciseResult(
+      prepareResponse.preparedTransaction,
+      'ICCIPSender_GetFee',
+      senderContractId,
+    )
     if (result == undefined) {
       throw new CCIPError(
         CCIPErrorCode.CANTON_API_ERROR,
@@ -824,17 +860,22 @@ export class CantonChain extends Chain<typeof ChainFamily.Canton> {
     }
     this.logger.debug('CantonChain.getFee: exercise result:', result)
 
+    // SenderGetFeeResult: { feeResult: { feeTokenAmount }, poolQuote?, context }.
     // Record labels are optional in the prepared-transaction wire format; when
-    // omitted, GetFeeResult fields are positional — feeTokenAmount first,
-    // poolFeeTokenAmount second (same as the chainlink-canton bindings).
+    // omitted, fields are positional — feeResult first, and within it
+    // feeTokenAmount first, context second (same as the chainlink-canton bindings).
     const resultFields = (result as { fields?: Array<{ label?: string; value: unknown }> }).fields
     const quote = decodeDamlRecord(result)
-    const firstField = resultFields?.[0]?.value
+    const feeResultRaw = quote.feeResult ?? resultFields?.[0]?.value
+    const feeResult = decodeDamlRecord(feeResultRaw)
+    const firstFeeResultField = (
+      feeResultRaw as { fields?: Array<{ label?: string; value: unknown }> } | undefined
+    )?.fields?.[0]?.value
     const rawFee =
-      typeof quote.feeTokenAmount === 'string'
-        ? quote.feeTokenAmount
-        : typeof firstField === 'string'
-          ? firstField
+      typeof feeResult.feeTokenAmount === 'string'
+        ? feeResult.feeTokenAmount
+        : typeof firstFeeResultField === 'string'
+          ? firstFeeResultField
           : undefined
     const normalizedFee = rawFee?.replace(/\.$/, '')
     if (rawFee === undefined || !/^\d+(\.\d+)?$/.test(normalizedFee!)) {
@@ -843,23 +884,33 @@ export class CantonChain extends Chain<typeof ChainFamily.Canton> {
         `CantonChain.getFee: unexpected GetFee exercise result: ${JSON.stringify(result)}`,
       )
     }
-    const fee = parseCantonDecimalAmountUnits(normalizedFee!)
+    // The fee returned by the interface is Numeric 0, i.e. without any decimals.
+    // Convert to Decimal (10 decimals), i.e. divide by 10^10, for consistency with other Canton APIs and the Chain interface.
+    const fee = parseCantonDecimalAmountUnits(normalizedFee!) / 10n ** BigInt(CantonChain.decimals)
     this.logger.debug(`CantonChain.getFee: feeTokenAmount=${rawFee} (${fee} smallest units)`)
     return fee
   }
 
   /**
-   * Build the `CCIPSender.Send` choice arguments plus the EDS-disclosed
+   * Build the `ICCIPSender.Send` choice arguments plus the EDS-disclosed
    * contracts needed to authorize them — everything both a real `Send`
    * submission and a `GetFee` quote require.
    *
+   * The choice is exercised through the `ICCIPSender` interface, so any
+   * conforming sender contract works — including the Chainlink-operated
+   * GlobalTokenSenderReceiver (selected via `cantonArgs.senderContract`).
+   *
    * @param opts - Send options; `sender` must match the chain's active party.
    * @returns The choice arguments, the disclosed contracts backing them, and
-   *   the resolved CCIPSender contract ID.
+   *   the resolved sender contract ID.
    */
   private async buildSendChoiceArgs(
     opts: Parameters<Chain['generateUnsignedSendMessage']>[0],
-  ): Promise<{ sendArgs: Send; disclosedContracts: DisclosedContract[]; ccipSenderCid: string }> {
+  ): Promise<{
+    sendArgs: ICCIPSender_Send
+    disclosedContracts: DisclosedContract[]
+    senderContractId: string
+  }> {
     const { sender, destChainSelector, message } = opts
 
     // --- validate inputs ---
@@ -937,10 +988,18 @@ export class CantonChain extends Chain<typeof ChainFamily.Canton> {
       explicitTokenTransferHoldingCids: cantonArgs?.tokenTransferHoldingCids,
     })
 
-    // Resolve PerPartyRouter and CCIPSender - use Cids from extraArgs if specified
+    // Resolve PerPartyRouter and the sender contract (an ICCIPSender
+    // implementation) - use Cids/selectors from extraArgs if specified
     const perPartyRouterCid =
       cantonArgs?.perPartyRouterCid ?? (await this.getOrCreatePerPartyRouter())
-    const ccipSenderCid = cantonArgs?.ccipSenderCid ?? (await this.getOrCreateCCIPSender())
+    const senderContract = await this.resolveSenderContract(
+      cantonArgs?.senderContract
+        ? parseContractSelector(cantonArgs.senderContract)
+        : cantonArgs?.ccipSenderCid
+          ? { type: 'contractId', value: cantonArgs.ccipSenderCid }
+          : undefined,
+      { pureTokenTransfer: tokenOnly, gasLimit },
+    )
 
     // Build the OApi message for EDS lookups
     let oapiMessage: Message = {
@@ -956,8 +1015,9 @@ export class CantonChain extends Chain<typeof ChainFamily.Canton> {
       gasLimit: Number(gasLimit),
     }
 
-    // Build choice arguments for CCIPSender.Send
-    const sendArgs: Send = {
+    // Build choice arguments for ICCIPSender.Send (via the ICCIPSender interface)
+    const sendArgs: ICCIPSender_Send = {
+      caller: senderPartyId,
       destinationChainSelector: destChainSelector.toString(),
       message: {
         receiver: receiverHex,
@@ -1011,6 +1071,13 @@ export class CantonChain extends Chain<typeof ChainFamily.Canton> {
 
     // Collect all disclosed contracts
     let disclosedContracts: DisclosedContract[] = []
+
+    // The GlobalTokenSenderReceiver's static disclosure blob (fetched from the
+    // EDS when resolved via the `global` selector) must be disclosed so the
+    // command can exercise its interface choices.
+    if (senderContract.disclosedContracts?.length) {
+      disclosedContracts.push(...senderContract.disclosedContracts)
+    }
 
     // If the message contains a token transfer, get the token transfer inputs
     let tokenPoolRequiredCCVs: RawInstanceAddress[] = []
@@ -1220,7 +1287,7 @@ export class CantonChain extends Chain<typeof ChainFamily.Canton> {
     this.logger.debug('SendArgs:', sendArgs)
     this.logger.debug('DisclosedContracts:', disclosedContracts)
 
-    return { sendArgs, disclosedContracts, ccipSenderCid }
+    return { sendArgs, disclosedContracts, senderContractId: senderContract.contractId }
   }
 
   /** {@inheritDoc Chain.generateUnsignedSendMessage} */
@@ -1228,15 +1295,17 @@ export class CantonChain extends Chain<typeof ChainFamily.Canton> {
     opts: Parameters<Chain['generateUnsignedSendMessage']>[0],
   ): Promise<UnsignedCantonTx> {
     const { sender, message } = opts
-    const { sendArgs, disclosedContracts, ccipSenderCid } = await this.buildSendChoiceArgs(opts)
+    const { sendArgs, disclosedContracts, senderContractId } = await this.buildSendChoiceArgs(opts)
 
     const cantonArgs = message.extraArgs as CantonExtraArgsV1 | undefined
 
+    // Exercise the ICCIPSender interface choice on the resolved sender contract
+    // (CCIPSender, GlobalTokenSenderReceiver, or any other ICCIPSender implementation)
     const exerciseCommand = {
       ExerciseCommand: {
-        templateId: CCIPSenderIdentifier.toString(),
-        contractId: ccipSenderCid,
-        choice: 'Send',
+        templateId: ICCIPSenderIdentifier.toString(),
+        contractId: senderContractId,
+        choice: 'ICCIPSender_Send',
         choiceArgument: sendArgs,
       },
     }
@@ -1382,7 +1451,9 @@ export class CantonChain extends Chain<typeof ChainFamily.Canton> {
     opts: Parameters<Chain['generateUnsignedExecute']>[0],
   ): Promise<UnsignedCantonTx> {
     const { payer, ...executeOpts } = opts
-    const cantonOpts = opts as typeof opts & { _cantonReceiverCid?: string }
+    const cantonOpts = opts as typeof opts & {
+      _cantonReceiver?: { contractId: string; disclosedContracts?: DisclosedContract[] }
+    }
     const resolved = await this.resolveExecuteOpts(executeOpts)
 
     if (!payer) {
@@ -1407,26 +1478,34 @@ export class CantonChain extends Chain<typeof ChainFamily.Canton> {
     const { encodedMessage, verifications } = input
     const verifierAddresses = verifications.map((v) => parseInstanceAddress(v.destAddress))
 
-    // TODO: This should include receiverCid when provided. We need to figure out how to get that from the input or opts.
-    this.logger.debug(
-      'CantonChain.generateUnsignedExecute: fetching ACS disclosures for CCIPReceiver and PerPartyRouter...',
-    )
-    const perPartyRouterCid = await this.getOrCreatePerPartyRouter()
-    const ccipReceiverCid = cantonOpts._cantonReceiverCid!
-
     const encodedMessageHex = stripHexPrefix(String(encodedMessage))
 
-    // Build choice arguments for CCIPReceiver.Execute
-    const executeArgs: Execute = {
+    // Resolve the receiver contract (an ICCIPReceiver implementation): the
+    // caller-provided resolution via `_cantonReceiver` wins; otherwise resolve
+    // from the `receiverContract` selector (or the finality/CCV fallback) here.
+    const receiver =
+      cantonOpts._cantonReceiver ??
+      (await this.resolveReceiverContract(
+        opts.receiverContract ? parseContractSelector(opts.receiverContract) : undefined,
+        decodeFinalityFromEncodedMessage(encodedMessageHex),
+        verifierAddresses,
+        { pureTokenTransfer: isEncodedMessagePureTokenTransfer(encodedMessageHex) },
+      ))
+
+    this.logger.debug(
+      'CantonChain.generateUnsignedExecute: fetching ACS disclosures for the receiver contract and PerPartyRouter...',
+    )
+    const perPartyRouterCid = await this.getOrCreatePerPartyRouter()
+
+    // Build choice arguments for ICCIPReceiver.Execute (via the ICCIPReceiver interface)
+    const executeArgs: ICCIPReceiver_Execute = {
+      caller: receiverPartyId,
       routerCid: perPartyRouterCid as damlTypes.ContractId<PerPartyRouter>,
       encodedMessage: encodedMessageHex,
       context: {} as ChoiceContext,
       ccvInputs: [],
       tokenTransfer: null,
     }
-
-    // Collect all disclosed contracts
-    let disclosedContracts: DisclosedContract[] = []
 
     // Fetch CCIP disclosures
     this.logger.debug('CantonChain.generateUnsignedExecute: fetching global EDS execute data...')
@@ -1444,6 +1523,17 @@ export class CantonChain extends Chain<typeof ChainFamily.Canton> {
         `CantonChain.generateUnsignedExecute: failed to fetch global EDS execute disclosures: ${ccipExecuteDisclosuresResult.error.error}`,
       )
     }
+
+    // Collect all disclosed contracts
+    let disclosedContracts: DisclosedContract[] = []
+
+    // The GlobalTokenSenderReceiver's static disclosure blob (fetched from the
+    // EDS when resolved via the `global` selector) must be disclosed so the
+    // command can exercise its interface choices.
+    if (receiver.disclosedContracts?.length) {
+      disclosedContracts.push(...receiver.disclosedContracts)
+    }
+
     disclosedContracts.push(...ccipExecuteDisclosuresResult.data.disclosedContracts)
     executeArgs.context = ccipExecuteDisclosuresResult.data.contextData as ChoiceContext
 
@@ -1527,12 +1617,13 @@ export class CantonChain extends Chain<typeof ChainFamily.Canton> {
       }
     }
 
-    // Step 7 — Build the ExerciseCommand
+    // Step 7 — Build the ExerciseCommand (via the ICCIPReceiver interface, so any
+    // conforming receiver contract works — including the GlobalTokenSenderReceiver)
     const exerciseCommand = {
       ExerciseCommand: {
-        templateId: CCIPReceiverIdentifier.toString(),
-        contractId: ccipReceiverCid,
-        choice: 'Execute',
+        templateId: ICCIPReceiverIdentifier.toString(),
+        contractId: receiver.contractId,
+        choice: 'ICCIPReceiver_Execute',
         choiceArgument: executeArgs,
       },
     }
@@ -1662,30 +1753,47 @@ export class CantonChain extends Chain<typeof ChainFamily.Canton> {
       }
     })
     const finality = decodeFinalityFromEncodedMessage(encodedMessageHex)
-    const receiverHint = typeof opts.receiver === 'string' ? opts.receiver.trim() : ''
+
+    // Validate the message shape up front: the GlobalTokenSenderReceiver only
+    // accepts pure token transfers (token transfer present, no payload, no
+    // receiver gas limit) — mirroring the contract's own assertions.
+    const pureTokenTransfer = isEncodedMessagePureTokenTransfer(encodedMessageHex)
 
     this.logger.debug(
-      `CantonChain.execute: message finality=${finality}, resolving CCIPReceiver` +
-        (receiverHint ? ` (hint=${receiverHint})` : '') +
+      `CantonChain.execute: message finality=${finality}, resolving receiver contract` +
         (verifierAddresses.length > 0
           ? ` (attestation CCVs=${verifierAddresses.map((v) => v.toString()).join(',')})`
           : '') +
         '...',
     )
 
-    const receiverCid = await this.getOrCreateCCIPReceiver(finality, verifierAddresses)
+    const receiver = await this.resolveReceiverContract(
+      opts.receiverContract ? parseContractSelector(opts.receiverContract) : undefined,
+      finality,
+      verifierAddresses,
+      {
+        pureTokenTransfer,
+      },
+    )
 
-    this.logger.debug(`CantonChain.execute: using CCIPReceiver contractId=${receiverCid}`)
+    this.logger.debug(
+      `CantonChain.execute: using receiver contractId=${receiver.contractId}` +
+        (receiver.disclosedContracts?.length
+          ? ` with ${receiver.disclosedContracts.length} contract disclosure(s)`
+          : ''),
+    )
 
-    // Build the unsigned command, passing the resolved receiver CID via Canton-specific opts.
+    // Build the unsigned command, passing the resolved receiver via Canton-specific opts.
     // Use the indexer-sourced verifications (raw CCV addresses + ccvData) rather than the
     // API-provided ones.
     const unsigned = await this.generateUnsignedExecute({
       offRamp: resolved.offRamp,
       input: { ...resolved.input, verifications },
-      receiver: opts.receiver,
       payer: partyId,
-      _cantonReceiverCid: receiverCid,
+      _cantonReceiver: {
+        contractId: receiver.contractId,
+        disclosedContracts: receiver.disclosedContracts,
+      },
     } as unknown as Parameters<Chain['generateUnsignedExecute']>[0])
 
     // Submit and wait for the full transaction (so we get events back)
@@ -1876,6 +1984,143 @@ export class CantonChain extends Chain<typeof ChainFamily.Canton> {
     return match
   }
 
+  /**
+   * List all active contracts implementing the given interface that are visible
+   * to the active party, with their decoded interface views. The ACS query
+   * filters by the interface ID in package-name form; the returned interface
+   * views are matched by the package-id form. Contracts whose interface view
+   * is missing or fails to decode are skipped (with a warning).
+   */
+  private async listInterfaceImplementations<View>(
+    interfaceId: CantonIdentifier,
+    interfaceIdPkgId: CantonIdentifier,
+    viewDecoder: damlTypes.Serializable<View>,
+  ): Promise<{ contractId: string; view: View; createdAtOffset?: number }[]> {
+    const contracts = await listActiveContractsByInterfaceId(
+      this.logger,
+      this.ledgerApiClient,
+      this.activeParty,
+      interfaceId,
+    )
+    const out: { contractId: string; view: View; createdAtOffset?: number }[] = []
+    for (const contract of contracts) {
+      const created = contract.createdEvent
+      const viewRaw = created.interfaceViews?.find((interfaceView) => {
+        try {
+          return CantonIdentifier.fromString(interfaceView.interfaceId).equal(interfaceIdPkgId)
+        } catch {
+          return false
+        }
+      })?.viewValue
+      if (viewRaw == undefined) continue
+      const view = await viewDecoder.decoder
+        .runPromise(viewRaw)
+        .then((decoded) => {
+          if (decoded == undefined) {
+            throw new CCIPError(CCIPErrorCode.CANTON_API_ERROR, 'empty interface view')
+          }
+          return decoded
+        })
+        .catch((error: unknown) => {
+          this.logger.warn(
+            `CantonChain.listInterfaceImplementations: skipping ${interfaceId.entityName} ` +
+              `contract ${created.contractId} with undecodable interface view: ` +
+              (error instanceof Error ? error.message : String(error)),
+          )
+          return undefined
+        })
+      if (view === undefined) continue
+      out.push({ contractId: created.contractId, view, createdAtOffset: created.offset })
+    }
+    return out
+  }
+
+  /**
+   * Resolve an interface implementation by its instance address: lists the
+   * active contracts implementing the interface and matches the interface
+   * view's `owner`/`instanceId` against the given address — raw
+   * (`instanceId@party`) inputs compare directly, hashed inputs compare the
+   * reconstructed hash.
+   *
+   * @returns The matching contract ID.
+   * @throws {@link CCIPError} when no implementation matches, several match,
+   *   or the creation order is indeterminate.
+   */
+  private async findInterfaceContractByInstanceAddress<
+    View extends { owner: string; instanceId: string },
+  >(
+    interfaceId: CantonIdentifier,
+    interfaceIdPkgId: CantonIdentifier,
+    viewDecoder: damlTypes.Serializable<View>,
+    instanceAddress: string,
+  ): Promise<string> {
+    const target = instanceAddress.includes('@')
+      ? hashedRawInstanceAddress(instanceAddress)
+      : normalizeHex(instanceAddress)
+    const impls = await this.listInterfaceImplementations(
+      interfaceId,
+      interfaceIdPkgId,
+      viewDecoder,
+    )
+    let match: { contractId: string; createdAtOffset?: number } | null = null
+    for (const impl of impls) {
+      const got = hashedRawInstanceAddress(`${impl.view.instanceId}@${impl.view.owner}`)
+      if (got !== target) continue
+      // Re-registrations/redeploys can leave several live contracts at one
+      // instance address — take the latest-created; refuse when order is
+      // indeterminate (same policy as findActiveContractByInstanceAddress).
+      if (match) {
+        const prev = match.createdAtOffset
+        const next = impl.createdAtOffset
+        if (prev === undefined || prev === next) {
+          throw new CCIPError(
+            CCIPErrorCode.CANTON_API_ERROR,
+            `findInterfaceContractByInstanceAddress: multiple active ${interfaceId.entityName} ` +
+              `implementations match ${instanceAddress} and creation order is indeterminate`,
+          )
+        }
+        if (next !== undefined && next > prev) match = impl
+        continue
+      }
+      match = impl
+    }
+    if (!match) {
+      throw new CCIPError(
+        CCIPErrorCode.ADDRESS_INVALID,
+        `findInterfaceContractByInstanceAddress: no active ${interfaceId.entityName} implementation matches instance address ${instanceAddress}`,
+      )
+    }
+    return match.contractId
+  }
+
+  /**
+   * Fetch the Chainlink-operated `GlobalTokenSenderReceiver` (GTSR) contract
+   * and its disclosures from the EDS
+   * (`GET /ccip/v1/global/tokenSenderReceiver`). The disclosure is static — the
+   * contract is created once and never consumed — so the result can be reused
+   * across sends/executes.
+   *
+   * @returns The GTSR contract ID and its disclosed contracts.
+   */
+  private async getGlobalTokenSenderReceiver(): Promise<{
+    contractId: string
+    disclosedContracts: DisclosedContract[]
+  }> {
+    const response = await this.edsClientProvider
+      .ccipClientFor(this.ccipParty)
+      .GET('/ccip/v1/global/tokenSenderReceiver')
+    if (response.error) {
+      throw new CCIPError(
+        CCIPErrorCode.CANTON_API_ERROR,
+        `CantonChain.getGlobalTokenSenderReceiver: failed to fetch GlobalTokenSenderReceiver disclosures: ${response.error.error}`,
+      )
+    }
+    return {
+      contractId: response.data.contractId,
+      disclosedContracts: response.data.disclosedContracts,
+    }
+  }
+
   // Contract Helpers
 
   /*
@@ -2006,6 +2251,80 @@ export class CantonChain extends Chain<typeof ChainFamily.Canton> {
    *  CCIPSender
    * */
 
+  /**
+   * Resolve the sender contract to drive for a send or fee quote (an
+   * `ICCIPSender` implementation), from the explicit
+   * {@link CantonContractSelector}:
+   *
+   * - `contractId` — used as-is, no additional checks.
+   * - `instanceAddress` — the active `ICCIPSender` implementation whose
+   *   interface view matches (raw or hashed form).
+   * - `global` — the Chainlink-operated GlobalTokenSenderReceiver, fetched from
+   *   the EDS; only valid for pure token transfers.
+   *
+   * When no selector is given (backward-compatible), the first active
+   * `ICCIPSender` implementation is used, falling back to the historical
+   * CCIPSender lookup/auto-creation.
+   *
+   * @returns The sender's contract ID plus any EDS disclosures required to
+   *   exercise it (only for `global`).
+   */
+  private async resolveSenderContract(
+    selector: CantonContractSelector | undefined,
+    opts: { pureTokenTransfer: boolean; gasLimit?: bigint },
+  ): Promise<{ contractId: string; disclosedContracts?: DisclosedContract[] }> {
+    if (!selector) {
+      const impls = await this.listInterfaceImplementations(
+        ICCIPSenderIdentifier,
+        ICCIPSenderIdentifier_PkgId,
+        ICCIPSenderView,
+      )
+      if (impls.length > 0) {
+        const first = impls[0]!
+        this.logger.info(
+          `CantonChain.resolveSenderContract: using first ICCIPSender implementation, contractId=${first.contractId}`,
+        )
+        return { contractId: first.contractId }
+      }
+      return { contractId: await this.getOrCreateCCIPSender() }
+    }
+    switch (selector.type) {
+      case 'contractId':
+        return { contractId: selector.value }
+      case 'instanceAddress':
+        return {
+          contractId: await this.findInterfaceContractByInstanceAddress(
+            ICCIPSenderIdentifier,
+            ICCIPSenderIdentifier_PkgId,
+            ICCIPSenderView,
+            selector.value,
+          ),
+        }
+      case 'global':
+        // The GTSR only drives pure token transfers, and requires the message's
+        // gas limit to be zero (gas is covered by the pool/orchestration).
+        if (!opts.pureTokenTransfer) {
+          throw new CCIPError(
+            CCIPErrorCode.METHOD_UNSUPPORTED,
+            'CantonChain.resolveSenderContract: the GlobalTokenSenderReceiver only supports ' +
+              'pure token transfers (exactly one token amount, no message payload)',
+          )
+        }
+        if (opts.gasLimit !== undefined && opts.gasLimit !== 0n) {
+          throw new CCIPError(
+            CCIPErrorCode.METHOD_UNSUPPORTED,
+            `CantonChain.resolveSenderContract: the GlobalTokenSenderReceiver requires a zero gas limit, got ${opts.gasLimit}`,
+          )
+        }
+        return this.getGlobalTokenSenderReceiver()
+      default:
+        throw new CCIPArgumentInvalidError(
+          'senderContract',
+          `invalid sender contract selector: ${JSON.stringify(selector)}`,
+        )
+    }
+  }
+
   private async getOrCreateCCIPSender(): Promise<string> {
     const sender = await this.getCCIPSender()
     if (sender) {
@@ -2074,9 +2393,71 @@ export class CantonChain extends Chain<typeof ChainFamily.Canton> {
    *   CCIPReceiver
    * */
 
+  /**
+   * Resolve the receiver contract to drive for an execute (an `ICCIPReceiver`
+   * implementation), from the explicit {@link CantonContractSelector}:
+   *
+   * - `contractId` — used as-is, no additional checks.
+   * - `instanceAddress` — the active `ICCIPReceiver` implementation whose
+   *   interface view matches (raw or hashed form).
+   * - `global` — the Chainlink-operated GlobalTokenSenderReceiver, fetched from
+   *   the EDS; only valid for pure token transfers.
+   *
+   * When no selector is given (backward-compatible), an active `ICCIPReceiver`
+   * implementation matching `finality`/`ccvs` is selected, falling back to the
+   * historical CCIPReceiver lookup/auto-creation.
+   *
+   * @returns The receiver's contract ID plus any EDS disclosures required to
+   *   exercise it (only for `global`).
+   */
+  private async resolveReceiverContract(
+    selector: CantonContractSelector | undefined,
+    finality: FinalityRequested,
+    ccvs: readonly CantonAddress[],
+    opts: { pureTokenTransfer: boolean },
+  ): Promise<{ contractId: string; disclosedContracts?: DisclosedContract[] }> {
+    if (!selector) {
+      const matched = await this.getCCIPReceiver(finality, ccvs)
+      if (matched) {
+        this.logger.info(
+          `CantonChain.resolveReceiverContract: using existing ICCIPReceiver implementation, contractId=${matched}`,
+        )
+        return { contractId: matched }
+      }
+      return { contractId: await this.getOrCreateCCIPReceiver(finality, ccvs) }
+    }
+    switch (selector.type) {
+      case 'contractId':
+        return { contractId: selector.value }
+      case 'instanceAddress':
+        return {
+          contractId: await this.findInterfaceContractByInstanceAddress(
+            ICCIPReceiverIdentifier,
+            ICCIPReceiverIdentifier_PkgId,
+            ICCIPReceiverView,
+            selector.value,
+          ),
+        }
+      case 'global':
+        if (!opts.pureTokenTransfer) {
+          throw new CCIPError(
+            CCIPErrorCode.METHOD_UNSUPPORTED,
+            'CantonChain.resolveReceiverContract: the GlobalTokenSenderReceiver only supports ' +
+              'pure token transfers (exactly one token transfer, no message payload)',
+          )
+        }
+        return this.getGlobalTokenSenderReceiver()
+      default:
+        throw new CCIPArgumentInvalidError(
+          'receiverContract',
+          `invalid receiver contract selector: ${JSON.stringify(selector)}`,
+        )
+    }
+  }
+
   private async getOrCreateCCIPReceiver(
     finality: FinalityRequested,
-    ccvs: RawInstanceAddress[],
+    ccvs: readonly CantonAddress[],
   ): Promise<string> {
     const existingReceiver = await this.getCCIPReceiver(finality, ccvs)
     if (existingReceiver) {
@@ -2089,65 +2470,59 @@ export class CantonChain extends Chain<typeof ChainFamily.Canton> {
     if (this.disableAutomaticContractCreation) {
       throw new CCIPError(
         CCIPErrorCode.METHOD_UNSUPPORTED,
-        `automatic contract creation disabled and no active CCIPReceiver found for finality=${finality} and requiredCCVs=${ccvs.map((addr) => addr.toString()).join(',')}`,
+        `automatic contract creation disabled and no active CCIPReceiver found for finality=${finality} and requiredCCVs=${ccvs.map((addr) => addr.instanceAddress().hex()).join(',')}`,
       )
     }
 
-    return (await this.createCCIPReceiver(finality, ccvs)).contractId
+    // Creating a receiver configures its requiredCCVs — raw addresses required.
+    const rawCcvs = ccvs.map((address) =>
+      address instanceof RawInstanceAddress
+        ? address
+        : RawInstanceAddress.fromHex(address.instanceAddress().hex()),
+    )
+    return (await this.createCCIPReceiver(finality, rawCcvs)).contractId
   }
 
+  /**
+   * Find an active `ICCIPReceiver` implementation (interface view) matching the
+   * message's `finality` and required CCVs.
+   *
+   * @returns The matching contract ID, or `undefined` when none matches.
+   */
   async getCCIPReceiver(
     finality: FinalityRequested,
-    ccvs: RawInstanceAddress[],
+    ccvs: readonly CantonAddress[],
   ): Promise<string | undefined> {
-    // Find CCIPReceiver for finality
-    const receivers = await listActiveContractsByTemplateId(
-      this.logger,
-      this.ledgerApiClient,
-      this.activeParty,
-      CCIPReceiverIdentifier,
+    const impls = await this.listInterfaceImplementations(
+      ICCIPReceiverIdentifier,
+      ICCIPReceiverIdentifier_PkgId,
+      ICCIPReceiverView,
     )
 
-    for (const receiver of receivers) {
+    for (const impl of impls) {
+      const decoded = impl.view
       this.logger.debug(
-        'Decoding CCIPReceiver: createdEvent: ',
-        receiver.createdEvent.createArgument,
+        `CantonChain.getCCIPReceiver: checking ICCIPReceiver implementation contractId=${impl.contractId} for finality=${finality} and requiredCCVs=${ccvs.map((addr) => addr.instanceAddress().hex()).join(',')}`,
       )
-      const receiverContractId = await CCIPReceiver.decoder
-        .runPromise(receiver.createdEvent.createArgument)
-        .catch((err) => {
-          throw new CCIPError(
-            CCIPErrorCode.CANTON_API_ERROR,
-            `CantonChain.getCCIPReceiver: failed to decode CCIPReceiver CreatedEvent: ${err.message}`,
-          )
-        })
-        .then((decoded) => {
-          this.logger.debug(
-            `CantonChain.getCCIPReceiver: checking CCIPReceiver contractId=${receiver.createdEvent.contractId} for finality=${finality} and requiredCCVs=${ccvs.map((addr) => addr.toString()).join(',')}`,
-          )
-          this.logger.debug(
-            `CantonChain.getCCIPReceiver: decoded receiverFinalityConfig=${JSON.stringify(decoded.receiverFinalityConfig)}, requiredCCVs=${decoded.requiredCCVs.map((ccv) => ccv.unpack).join(',')}`,
-          )
-          if (!receiverFinalityMatches(decoded.receiverFinalityConfig, finality)) {
-            return undefined
-          }
-          this.logger.debug(
-            `CantonChain.getCCIPReceiver: found CCIPReceiver with contractId=${receiver.createdEvent.contractId} matching finality=${finality}`,
-          )
-
-          // Check if configured CCVs match
-          const requiredCCVs = decoded.requiredCCVs.map((ccv) =>
-            RawInstanceAddress.fromString(ccv.unpack),
-          )
-          if (!addressesMatch(requiredCCVs, ccvs)) {
-            return undefined
-          }
-
-          return receiver.createdEvent.contractId
-        })
-      if (receiverContractId) {
-        return receiverContractId
+      this.logger.debug(
+        `CantonChain.getCCIPReceiver: decoded receiverFinalityConfig=${JSON.stringify(decoded.receiverFinalityConfig)}, requiredCCVs=${decoded.requiredCCVs.map((ccv) => ccv.unpack).join(',')}`,
+      )
+      if (!receiverFinalityMatches(decoded.receiverFinalityConfig, finality)) {
+        continue
       }
+      this.logger.debug(
+        `CantonChain.getCCIPReceiver: found ICCIPReceiver implementation with contractId=${impl.contractId} matching finality=${finality}`,
+      )
+
+      // Check if configured CCVs match
+      const requiredCCVs = decoded.requiredCCVs.map((ccv) =>
+        RawInstanceAddress.fromString(ccv.unpack),
+      )
+      if (!addressesMatch(requiredCCVs, ccvs)) {
+        continue
+      }
+
+      return impl.contractId
     }
 
     return undefined

@@ -3,7 +3,7 @@ import type { PickDeep } from 'type-fest'
 
 import { type LaneLatencyResponse, CCIPAPIClient } from './api/index.ts'
 import type { UnsignedAptosTx } from './aptos/types.ts'
-import type { CantonRpcProvider, UnsignedCantonTx } from './canton/types.ts'
+import type { CantonContractSelector, CantonRpcProvider, UnsignedCantonTx } from './canton/types.ts'
 import {
   type FetchVerificationsOpts,
   fetchVerifications,
@@ -1054,12 +1054,22 @@ export type ExecuteOpts = (
   /** For Solana, create and extend addresses in a lookup table before executing */
   forceLookupTable?: boolean
   /**
-   * Canton destination only: select the `CCIPReceiver` for execute.
-   * Accepts a ledger contract ID, a Canton party ID (`hint::1220…`), or the
-   * keccak256(party) hex used as the CCIP message `receiver` field.
-   * When omitted on Canton manual exec, the message receiver hash is used automatically.
+   * Canton destination only: explicit selector for the receiver contract that
+   * executes the message (an `ICCIPReceiver` implementation).
+   *
+   * - `{ type: 'contractId', value }` — use the given ledger contract ID as-is.
+   * - `{ type: 'instanceAddress', value }` — resolve by listing active
+   *   `ICCIPReceiver` implementations and matching the interface view's
+   *   `owner`/`instanceId` (accepts raw `instanceId@party` or hashed hex).
+   * - `{ type: 'global' }` — use the Chainlink-operated
+   *   `GlobalTokenSenderReceiver` contract (disclosures fetched from the EDS);
+   *   only valid for pure token transfers.
+   *
+   * A plain string is also accepted as a shorthand (`#…` contract ID or
+   * instance address). When omitted, the receiver is resolved automatically
+   * from the message's finality and required CCVs.
    */
-  receiver?: string
+  receiverContract?: CantonContractSelector
 }
 
 /**

@@ -78,6 +78,59 @@ export interface CantonActiveContract {
 }
 
 /**
+ * An explicit selector for the sender/receiver orchestration contract to drive
+ * (`ICCIPSender`/`ICCIPReceiver` implementations):
+ *
+ * - `{ type: 'contractId' }` — a ledger contract ID (e.g. `#…`), used as-is.
+ * - `{ type: 'instanceAddress' }` — the contract's instance address, either raw
+ *   (`instanceId@party`) or hashed (keccak256 hex); resolved by listing the
+ *   active `ICCIPSender`/`ICCIPReceiver` implementations and matching the
+ *   interface view's `owner`/`instanceId`.
+ * - `{ type: 'global' }` — the Chainlink-operated `GlobalTokenSenderReceiver`
+ *   contract, resolved from the EDS (`GET /ccip/v1/global/tokenSenderReceiver`).
+ *   Only valid for pure token transfers (no payload, no message-only).
+ */
+export type CantonContractSelector =
+  | { type: 'contractId'; value: string }
+  | { type: 'instanceAddress'; value: string }
+  | { type: 'global' }
+
+/**
+ * Validate an unknown value (e.g. from JSON-parsed extraArgs or a CLI flag)
+ * into a {@link CantonContractSelector}.
+ *
+ * Strings are accepted as a shorthand: a `#`-prefixed value is a contract ID,
+ * any other value an instance address (raw `instanceId@party` or hashed hex —
+ * format-validated later, during resolution).
+ *
+ * @throws {@link CCIPArgumentInvalidError} if the value doesn't match the union.
+ */
+export function parseContractSelector(input: unknown): CantonContractSelector {
+  if (typeof input === 'string' && input) {
+    return input.trimStart().startsWith('#')
+      ? { type: 'contractId', value: input }
+      : { type: 'instanceAddress', value: input }
+  }
+  if (typeof input === 'object' && input !== null && 'type' in input) {
+    const { type, value } = input as { type?: unknown; value?: unknown }
+    if (type === 'global') return { type: 'global' }
+    if (
+      (type === 'contractId' || type === 'instanceAddress') &&
+      typeof value === 'string' &&
+      value
+    ) {
+      return { type, value }
+    }
+  }
+  throw new CCIPArgumentInvalidError(
+    'contractSelector',
+    `invalid Canton contract selector: ${JSON.stringify(input)} — expected ` +
+      `{ type: 'contractId', value } | { type: 'instanceAddress', value } | { type: 'global' } ` +
+      `or a contract ID / instance address string`,
+  )
+}
+
+/**
  * Canton-specific send parameters passed via `message.extraArgs` when calling
  * {@link CantonChain.generateUnsignedSendMessage} or {@link CantonChain.sendMessage}.
  *
@@ -102,8 +155,16 @@ export interface CantonExtraArgsV1 {
    */
   perPartyRouterCid?: string
   /**
+   * Explicit selector for the sender contract to drive (an `ICCIPSender`
+   * implementation). Takes precedence over the legacy {@link ccipSenderCid}.
+   * Optional - if not set, the first active `ICCIPSender` implementation is
+   * used (or a `CCIPSender` is deployed automatically).
+   */
+  senderContract?: CantonContractSelector
+  /**
    * Contract ID of the CCIPSender contract to be used for the send.
-   * Optional - if not set, will automatically detect (or deploy) CCIPSender.
+   * Deprecated in favor of {@link senderContract}; kept for backward
+   * compatibility and treated as `{ type: 'contractId', value }`.
    */
   ccipSenderCid?: string
   /**

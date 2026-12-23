@@ -180,7 +180,12 @@ export type {
   UnsignedCantonTx,
 } from './canton/index.ts'
 export type { CantonRpcProvider } from './canton/types.ts'
-export { CantonJsonRpcProvider, parsePartyId } from './canton/index.ts'
+export {
+  type CantonContractSelector,
+  CantonJsonRpcProvider,
+  parseContractSelector,
+  parsePartyId,
+} from './canton/index.ts'
 export {
   type CantonReceiverCheckPackage,
   type CantonReceiverCheckResult,
