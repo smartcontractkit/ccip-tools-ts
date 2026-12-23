@@ -446,6 +446,7 @@ export class CantonChain extends Chain<typeof ChainFamily.Canton> {
         'CantonChain.fromProvider: Unable to resolve indexer URL',
       )
     }
+    logger.debug(`Using indexer URL ${indexerUrl} for network ${activeNetwork.networkId}`)
 
     return new this(
       provider,
@@ -547,6 +548,7 @@ export class CantonChain extends Chain<typeof ChainFamily.Canton> {
    * @returns A {@link ChainTransaction} with events mapped to logs.
    */
   async getTransaction(hash: string): Promise<ChainTransaction> {
+    this.logger.debug(`CantonChain.getTransaction: fetching update by ID ${hash}`)
     const response = await this.ledgerApiClient.getUpdateById(hash, this.transactionUpdateFormat())
     if (!response.update) {
       throw new CCIPError(
@@ -858,17 +860,22 @@ export class CantonChain extends Chain<typeof ChainFamily.Canton> {
     }
     this.logger.debug('CantonChain.getFee: exercise result:', result)
 
+    // SenderGetFeeResult: { feeResult: { feeTokenAmount }, poolQuote?, context }.
     // Record labels are optional in the prepared-transaction wire format; when
-    // omitted, GetFeeResult fields are positional — feeTokenAmount first,
-    // poolFeeTokenAmount second (same as the chainlink-canton bindings).
+    // omitted, fields are positional — feeResult first, and within it
+    // feeTokenAmount first, context second (same as the chainlink-canton bindings).
     const resultFields = (result as { fields?: Array<{ label?: string; value: unknown }> }).fields
     const quote = decodeDamlRecord(result)
-    const firstField = resultFields?.[0]?.value
+    const feeResultRaw = quote.feeResult ?? resultFields?.[0]?.value
+    const feeResult = decodeDamlRecord(feeResultRaw)
+    const firstFeeResultField = (
+      feeResultRaw as { fields?: Array<{ label?: string; value: unknown }> } | undefined
+    )?.fields?.[0]?.value
     const rawFee =
-      typeof quote.feeTokenAmount === 'string'
-        ? quote.feeTokenAmount
-        : typeof firstField === 'string'
-          ? firstField
+      typeof feeResult.feeTokenAmount === 'string'
+        ? feeResult.feeTokenAmount
+        : typeof firstFeeResultField === 'string'
+          ? firstFeeResultField
           : undefined
     const normalizedFee = rawFee?.replace(/\.$/, '')
     if (rawFee === undefined || !/^\d+(\.\d+)?$/.test(normalizedFee!)) {
@@ -877,7 +884,9 @@ export class CantonChain extends Chain<typeof ChainFamily.Canton> {
         `CantonChain.getFee: unexpected GetFee exercise result: ${JSON.stringify(result)}`,
       )
     }
-    const fee = parseCantonDecimalAmountUnits(normalizedFee!)
+    // The fee returned by the interface is Numeric 0, i.e. without any decimals.
+    // Convert to Decimal (10 decimals), i.e. divide by 10^10, for consistency with other Canton APIs and the Chain interface.
+    const fee = parseCantonDecimalAmountUnits(normalizedFee!) / 10n ** BigInt(CantonChain.decimals)
     this.logger.debug(`CantonChain.getFee: feeTokenAmount=${rawFee} (${fee} smallest units)`)
     return fee
   }

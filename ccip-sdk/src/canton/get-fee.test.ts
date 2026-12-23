@@ -34,38 +34,60 @@ function stringField(fieldNumber: number, text: string): number[] {
   return field(fieldNumber, [...new TextEncoder().encode(text)])
 }
 
-/** A PreparedTransaction with a GetFee exercise returning the given numerics. */
-function preparedTransaction(numerics: Array<[string, string]>): Uint8Array {
-  return preparedTransactionFromNodes([
-    transactionNode(CCIP_SENDER_CID, 'ICCIPSender_GetFee', getResultValue(numerics)),
+/** Daml Value { 6: Numeric } — decimal text. */
+function numericValue(text: string): number[] {
+  return field(6, [...new TextEncoder().encode(text)])
+}
+
+/** Daml Value { 14: Record { 2: RecordField { 1: label?, 2: Value } } }. */
+function recordValue(fields: Array<{ label?: string; value: number[] }>): number[] {
+  return field(
+    14,
+    fields.flatMap(({ label, value }) =>
+      field(2, [...(label ? stringField(1, label) : []), ...field(2, value)]),
+    ),
+  )
+}
+
+/**
+ * A `SenderGetFeeResult` value with labeled fields — `{ feeResult: { feeTokenAmount } }`.
+ */
+function feeResultValue(feeTokenAmount: string): number[] {
+  return recordValue([
+    {
+      label: 'feeResult',
+      value: recordValue([{ label: 'feeTokenAmount', value: numericValue(feeTokenAmount) }]),
+    },
   ])
 }
 
-/** A PreparedTransaction whose GetFee result record omits field labels (positional). */
-function preparedTransactionUnlabeled(numerics: string[]): Uint8Array {
-  const resultValue = field(
-    14,
-    numerics.flatMap((numeric) =>
-      // Record entry (2) → RecordField { Value (2) { Numeric (6) } } — no label (1)
-      field(2, field(2, field(6, [...new TextEncoder().encode(numeric)]))),
-    ),
-  )
+/**
+ * A PreparedTransaction with an ICCIPSender_GetFee exercise returning a
+ * `SenderGetFeeResult` with labeled fields — `{ feeResult: { feeTokenAmount } }`.
+ */
+function preparedTransaction(feeTokenAmount: string): Uint8Array {
   return preparedTransactionFromNodes([
-    transactionNode(CCIP_SENDER_CID, 'ICCIPSender_GetFee', resultValue),
+    transactionNode(CCIP_SENDER_CID, 'ICCIPSender_GetFee', feeResultValue(feeTokenAmount)),
+  ])
+}
+
+/**
+ * A PreparedTransaction whose GetFee result record omits field labels
+ * (positional): `feeResult` first, and within it `feeTokenAmount` first.
+ */
+function preparedTransactionUnlabeled(feeTokenAmount: string): Uint8Array {
+  return preparedTransactionFromNodes([
+    transactionNode(
+      CCIP_SENDER_CID,
+      'ICCIPSender_GetFee',
+      recordValue([{ value: recordValue([{ value: numericValue(feeTokenAmount) }]) }]),
+    ),
   ])
 }
 
 /** Daml Value { 14: Record { 2: RecordField { 1: label, 2: Value { 6: numeric } } } }. */
 function getResultValue(numerics: Array<[string, string]>): number[] {
-  return field(
-    14,
-    numerics.flatMap(([label, numeric]) =>
-      field(2, [
-        ...stringField(1, label),
-        ...field(2, field(6, [...new TextEncoder().encode(numeric)])),
-      ]),
-    ),
-  )
+  return recordValue(numerics.map(([label, numeric]) => ({ label, value: numericValue(numeric) })))
 }
 
 /** DamlTransaction.Node { node_id = 1, v1 Node { 3: Exercise } } for one exercise. */
@@ -141,30 +163,19 @@ const FEE_OPTS = {
 
 describe('CantonChain.getFee', () => {
   it('parses the fee from the prepared GetFee exercise result', async () => {
-    const { chain } = chainWith(
-      encodeBase64(
-        preparedTransaction([
-          ['feeTokenAmount', '1.5000000000'],
-          ['poolFeeTokenAmount', '0.2500000000'],
-        ]),
-      ),
-    )
+    const { chain } = chainWith(encodeBase64(preparedTransaction('1.5000000000')))
     const fee = await chain.getFee(FEE_OPTS)
     assert.equal(fee, 15000000000n)
   })
 
   it('falls back to positional fields when record labels are omitted', async () => {
-    const { chain } = chainWith(
-      encodeBase64(preparedTransactionUnlabeled(['1.5000000000', '0.2500000000'])),
-    )
+    const { chain } = chainWith(encodeBase64(preparedTransactionUnlabeled('1.5000000000')))
     const fee = await chain.getFee(FEE_OPTS)
     assert.equal(fee, 15000000000n)
   })
 
   it('exercises GetFee with the Send arguments minus feeTokenInput', async () => {
-    const { chain, prepareRequests } = chainWith(
-      encodeBase64(preparedTransaction([['feeTokenAmount', '0.0000000001']])),
-    )
+    const { chain, prepareRequests } = chainWith(encodeBase64(preparedTransaction('0.0000000001')))
     await chain.getFee(FEE_OPTS)
     assert.equal(prepareRequests.length, 1)
 
@@ -210,11 +221,7 @@ describe('CantonChain.getFee', () => {
       encodeBase64(
         preparedTransactionFromNodes([
           transactionNode('#verifier-cid', 'ICCIPSender_GetFee', verifierQuote),
-          transactionNode(
-            CCIP_SENDER_CID,
-            'ICCIPSender_GetFee',
-            getResultValue([['feeTokenAmount', '3.3999999999']]),
-          ),
+          transactionNode(CCIP_SENDER_CID, 'ICCIPSender_GetFee', feeResultValue('3.3999999999')),
         ]),
       ),
     )
@@ -223,9 +230,7 @@ describe('CantonChain.getFee', () => {
   })
 
   it('rejects non-numeric feeTokenAmount values', async () => {
-    const { chain } = chainWith(
-      encodeBase64(preparedTransaction([['feeTokenAmount', 'committeeverifier-pttst']])),
-    )
+    const { chain } = chainWith(encodeBase64(preparedTransaction('committeeverifier-pttst')))
     await assert.rejects(() => chain.getFee(FEE_OPTS), /unexpected GetFee exercise result/)
   })
 
