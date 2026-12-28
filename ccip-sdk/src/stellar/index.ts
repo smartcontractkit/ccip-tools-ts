@@ -16,24 +16,28 @@ import {
   type TokenPoolRemotesOpts,
   Chain,
 } from '../chain.ts'
-import { CCIPDataFormatUnsupportedError, CCIPNotImplementedError } from '../errors/index.ts'
+import {
+  CCIPDataFormatUnsupportedError,
+  CCIPNotImplementedError,
+  CCIPVersionUnsupportedError,
+} from '../errors/index.ts'
 import type { ExtraArgs } from '../extra-args.ts'
 import type { LeafHasher } from '../hasher/common.ts'
 import { type NetworkInfo, ChainFamily, networkInfo } from '../networks.ts'
 import { getAddressBytes } from '../shared/codec.ts'
 import { supportedChains } from '../supported-chains.ts'
-import type {
-  CCIPExecution,
-  CCIPMessage,
-  CCIPRequest,
+import {
+  type CCIPExecution,
+  type CCIPMessage,
+  type CCIPRequest,
+  type ChainLog,
+  type ChainTransaction,
+  type CommitReport,
+  type ExecutionReceipt,
+  type Lane,
+  type LeanNumbers,
+  type WithLogger,
   CCIPVersion,
-  ChainLog,
-  ChainTransaction,
-  CommitReport,
-  ExecutionReceipt,
-  Lane,
-  LeanNumbers,
-  WithLogger,
 } from '../types.ts'
 import { decodeAddress, parseTypeAndVersion } from '../utils.ts'
 import { SorobanClient } from './client.ts'
@@ -152,8 +156,11 @@ export class StellarChain extends Chain<typeof ChainFamily.Stellar> {
   async getOnRampConfig(
     onRamp: string,
     destChainSelector: bigint,
-    _opts?: { version?: CCIPVersion },
+    opts?: { version?: CCIPVersion },
   ): Promise<StellarOnRampConfig> {
+    // 2.0-only family: --lane-version must ask for 2.0 or nothing
+    if (opts?.version && opts.version !== CCIPVersion.V2_0)
+      throw new CCIPVersionUnsupportedError(opts.version)
     const [dynamic, dest, [, , typeAndVersion]] = await Promise.all([
       this.client.view(onRamp, 'get_dynamic_config').then(mapToObject),
       this.client
