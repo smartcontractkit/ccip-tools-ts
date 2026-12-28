@@ -45,6 +45,12 @@ export interface StellarOnRampConfig extends OnRampConfig {
 
 /** Richer OffRamp lane config from the Stellar contract's static/source views. */
 export interface StellarOffRampConfig extends OffRampConfig {
+  /** Local chain selector from the static config (named like the EVM display). */
+  localChainSelector: bigint
+  rmnProxy: string
+  /** RMN home contract, resolved through the proxy (EVM `rmn` parity). */
+  rmn: string
+  tokenAdminRegistry: string
   isEnabled: boolean
   defaultCCVs: string[]
   laneMandatedCCVs: string[]

@@ -156,18 +156,28 @@ describe('StellarChain lane reads', () => {
 
   it('reads the offramp lane config with contract-native fields', async () => {
     const chain = chainWith({
-      type_and_version: stringToScVal('OffRamp-dev 2.0.0'),
-      get_source_chain_config: mapToScVal({
+      [`${S.offramp}.type_and_version`]: stringToScVal('OffRamp-dev 2.0.0'),
+      [`${S.offramp}.get_static_config`]: mapToScVal({
+        chain_selector: u64ToScVal(S.chainSelector),
+        rmn_proxy: addressToScVal(S.defaultExecutor),
+        token_admin_registry: addressToScVal(S.tokenPool),
+      }),
+      [`${S.offramp}.get_source_chain_config`]: mapToScVal({
         router: addressToScVal(S.router),
         is_enabled: boolToScVal(true),
         on_ramps: vecToScVal([bytesToScVal(padded32(S.sepolia.onramp))]),
         default_ccvs: vecToScVal([addressToScVal(S.ccvResolver)]),
         lane_mandated_ccvs: vecToScVal([]),
       }),
+      [`${S.defaultExecutor}.get_rmn`]: addressToScVal(S.ccvResolver),
     })
     const cfg = await chain.getOffRampConfig(S.offramp, SEL)
     assert.equal(cfg.typeAndVersion, 'OffRamp-dev 2.0.0')
     assert.equal(cfg.sourceChainSelector, SEL)
+    assert.equal(cfg.localChainSelector, S.chainSelector)
+    assert.equal(cfg.rmnProxy, S.defaultExecutor)
+    assert.equal(cfg.rmn, S.ccvResolver)
+    assert.equal(cfg.tokenAdminRegistry, S.tokenPool)
     assert.equal(cfg.router, S.router)
     assert.equal(cfg.isEnabled, true)
     assert.deepEqual(cfg.onRamps, [S.sepolia.onramp])

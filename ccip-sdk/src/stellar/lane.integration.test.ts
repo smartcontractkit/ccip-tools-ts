@@ -65,5 +65,8 @@ describe('StellarChain lane reads (shared staging)', { skip }, () => {
     assert.deepEqual(cfg.onRamps, [STELLAR_STAGING.sepolia.onramp])
     assert.deepEqual(cfg.defaultCCVs, [STELLAR_STAGING.ccvResolver])
     assert.match(cfg.typeAndVersion, /2\.0\.0$/)
+    assert.equal(cfg.localChainSelector, STELLAR_STAGING.chainSelector)
+    assert.ok(cfg.rmnProxy.startsWith('C') && cfg.rmn.startsWith('C'))
+    assert.ok(cfg.tokenAdminRegistry.startsWith('C'))
   })
 })

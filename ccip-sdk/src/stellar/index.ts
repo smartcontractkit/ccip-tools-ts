@@ -208,14 +208,20 @@ export class StellarChain extends Chain<typeof ChainFamily.Stellar> {
     offRamp: string,
     sourceChainSelector: bigint,
   ): Promise<StellarOffRampConfig> {
-    const [source, [, , typeAndVersion]] = await Promise.all([
+    const [staticCfg, source, [, , typeAndVersion]] = await Promise.all([
+      this.client.view(offRamp, 'get_static_config').then(mapToObject),
       this.client
         .view(offRamp, 'get_source_chain_config', u64ToScVal(sourceChainSelector))
         .then(mapToObject),
       this.typeAndVersion(offRamp),
     ])
     const sourceFamily = networkInfo(sourceChainSelector).family
+    const rmnProxy = addressFromScVal(staticCfg.rmn_proxy!)
     return {
+      localChainSelector: u64FromScVal(staticCfg.chain_selector!),
+      rmnProxy,
+      rmn: addressFromScVal(await this.client.view(rmnProxy, 'get_rmn')),
+      tokenAdminRegistry: addressFromScVal(staticCfg.token_admin_registry!),
       typeAndVersion,
       sourceChainSelector,
       router: addressFromScVal(source.router!),
