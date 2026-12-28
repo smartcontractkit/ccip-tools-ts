@@ -3,6 +3,7 @@ import { describe, it } from 'node:test'
 
 import { type rpc, type xdr, Address } from '@stellar/stellar-sdk'
 
+import { CCIPVersionUnsupportedError } from '../errors/index.ts'
 import { EVMChain as _EVMChain } from '../evm/index.ts'
 import { type ChainFamily, type NetworkInfo, networkInfo } from '../networks.ts'
 import { SorobanClient } from './client.ts'
@@ -152,6 +153,12 @@ describe('StellarChain lane reads', () => {
     assert.equal(cfg.feeQuoterConfig.defaultTxGasLimit, 200000)
     assert.equal(cfg.feeQuoterConfig.networkFeeUsdCents, 100)
     assert.equal(cfg.feeQuoterConfig.linkPremiumPercent, 90)
+    // --lane-version: 2.0-only family accepts 2.0/default, rejects 1.x
+    assert.ok(await chain.getOnRampConfig(S.onramp, SEL, { version: '2.0.0' }))
+    await assert.rejects(
+      chain.getOnRampConfig(S.onramp, SEL, { version: '1.6.0' }),
+      CCIPVersionUnsupportedError,
+    )
   })
 
   it('reads the offramp lane config with contract-native fields', async () => {
