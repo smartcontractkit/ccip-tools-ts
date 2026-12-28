@@ -71,7 +71,8 @@
     },
     "@ton/ton": {
       "zod": "4.6.7"
-    }
+    },
+    "axios": "1.22.0"
   },
   "allowScripts": {
     "@trufflesuite/bigint-buffer@1.1.10": true,
