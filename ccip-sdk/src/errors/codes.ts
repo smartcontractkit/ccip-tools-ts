@@ -204,6 +204,7 @@ export const CCIPErrorCode = {
 
   // Stellar
   STELLAR_TX_FAILED: 'STELLAR_TX_FAILED',
+  STELLAR_VIEW_FAILED: 'STELLAR_VIEW_FAILED',
 
   // CCT (Cross-Chain Token)
   CCT_PARAMS_INVALID: 'CCT_PARAMS_INVALID',

@@ -1556,6 +1556,25 @@ export class CCIPStellarTxFailedError extends CCIPError {
   }
 }
 
+/**
+ * Thrown when a simulated (read-only) Soroban contract call is rejected.
+ */
+export class CCIPStellarViewFailedError extends CCIPError {
+  override readonly name = 'CCIPStellarViewFailedError'
+  /** Creates a Stellar view call failed error. */
+  constructor(call: string, diagnostic?: string, options?: CCIPErrorOptions) {
+    super(
+      CCIPErrorCode.STELLAR_VIEW_FAILED,
+      `Stellar view call failed: ${call}${diagnostic ? ` — ${diagnostic}` : ''}`,
+      {
+        ...options,
+        isTransient: false,
+        context: { ...options?.context, call, diagnostic },
+      },
+    )
+  }
+}
+
 // HTTP & Data
 
 /**

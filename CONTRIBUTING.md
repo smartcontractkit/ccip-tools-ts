@@ -184,7 +184,7 @@ Suites that would otherwise bind a single endpoint race their candidates with a 
 | `RPC_BASE_SEPOLIA` / `RPC_ARBITRUM_SEPOLIA` / `RPC_OPTIMISM_SEPOLIA`                                                                      | L2 Sepolia testnets     |
 | `RPC_FUJI`                                                                                                                                | Avalanche Fuji          |
 | `RPC_BSC_TESTNET`                                                                                                                         | BNB Smart Chain testnet |
-| `RPC_APTOS_TESTNET` / `RPC_SOLANA_DEVNET` / `RPC_SUI_TESTNET` / `RPC_TON_TESTNET` / `RPC_HEDERA_TESTNET` / `RPC_ROBINHOOD_TESTNET`        | Non-EVM testnets        |
+| `RPC_APTOS_TESTNET` / `RPC_SOLANA_DEVNET` / `RPC_SUI_TESTNET` / `RPC_TON_TESTNET` / `RPC_HEDERA_TESTNET` / `RPC_ROBINHOOD_TESTNET` / `RPC_STELLAR_TESTNET` | Non-EVM testnets        |
 | `RPC_ETHEREUM_MAINNET` / `RPC_BASE_MAINNET` / `RPC_POLYGON_MAINNET` / `RPC_GNOSIS_MAINNET` / `RPC_MONAD_MAINNET` / `RPC_ARBITRUM_MAINNET` | Mainnets                |
 | `RPC_BSC_MAINNET`                                                                                                                         | BNB Smart Chain mainnet |
 

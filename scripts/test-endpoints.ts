@@ -34,6 +34,7 @@ export const RPC_ENV = {
   SOLANA_DEVNET: 'RPC_SOLANA_DEVNET',
   TON_TESTNET: 'RPC_TON_TESTNET',
   SUI_TESTNET: 'RPC_SUI_TESTNET',
+  STELLAR_TESTNET: 'RPC_STELLAR_TESTNET',
   HEDERA_TESTNET: 'RPC_HEDERA_TESTNET',
   // EVM mainnets
   ETHEREUM_MAINNET: 'RPC_ETHEREUM_MAINNET',
@@ -110,6 +111,7 @@ export const DEFAULT_RPC_ENDPOINTS: Record<RpcEnvName, string> = {
   // Public fullnodes serve gRPC-Web, not JSON-RPC; SuiChain.fromUrl detects
   // the transport, so JSON-RPC gateways also work through RPC_SUI_TESTNET.
   RPC_SUI_TESTNET: 'https://fullnode.testnet.sui.io:443',
+  RPC_STELLAR_TESTNET: 'https://soroban-testnet.stellar.org',
   RPC_HEDERA_TESTNET: [
     // Official HashIO JSON-RPC relay (Hedera testnet EVM), and the official
     // CCIP Router 1.2.0 from the CCIP Directory

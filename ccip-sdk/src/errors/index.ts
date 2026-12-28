@@ -172,7 +172,7 @@ export {
 export { CCIPSuiMessageVersionInvalidError } from './specialized.ts'
 
 // Specialized errors - Stellar-specific
-export { CCIPStellarTxFailedError } from './specialized.ts'
+export { CCIPStellarTxFailedError, CCIPStellarViewFailedError } from './specialized.ts'
 
 // Specialized errors - Borsh
 export { CCIPBorshMethodUnknownError, CCIPBorshTypeUnknownError } from './specialized.ts'
