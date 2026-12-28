@@ -1,4 +1,5 @@
 import type { BytesLike } from 'ethers'
+import { memoize } from 'micro-memoize'
 
 import {
   type BlockInfo,
@@ -6,8 +7,6 @@ import {
   type ExecuteOpts,
   type GetBalanceOpts,
   type LogFilter,
-  type OffRampConfig,
-  type OnRampConfig,
   type RegistryTokenConfig,
   type SendMessageOpts,
   type TokenInfo,
@@ -20,7 +19,7 @@ import {
 import { CCIPDataFormatUnsupportedError, CCIPNotImplementedError } from '../errors/index.ts'
 import type { ExtraArgs } from '../extra-args.ts'
 import type { LeafHasher } from '../hasher/common.ts'
-import { type NetworkInfo, ChainFamily } from '../networks.ts'
+import { type NetworkInfo, ChainFamily, networkInfo } from '../networks.ts'
 import { getAddressBytes } from '../shared/codec.ts'
 import { supportedChains } from '../supported-chains.ts'
 import type {
@@ -36,8 +35,22 @@ import type {
   LeanNumbers,
   WithLogger,
 } from '../types.ts'
+import { decodeAddress, parseTypeAndVersion } from '../utils.ts'
+import { SorobanClient } from './client.ts'
+import {
+  addressFromScVal,
+  boolFromScVal,
+  bytesFromScVal,
+  i128FromScVal,
+  mapToObject,
+  stringFromScVal,
+  u32FromScVal,
+  u64FromScVal,
+  u64ToScVal,
+  vecFromScVal,
+} from './scval.ts'
 import { isStrkey, renderStellarAddress } from './strkey.ts'
-import type { UnsignedStellarTx } from './types.ts'
+import type { StellarOffRampConfig, StellarOnRampConfig, UnsignedStellarTx } from './types.ts'
 
 /**
  * Stellar chain family (CCIP 2.0 only). Scaffold: methods throw until the codec and client
@@ -52,12 +65,27 @@ export class StellarChain extends Chain<typeof ChainFamily.Stellar> {
   static readonly family = ChainFamily.Stellar
   static readonly decimals = 7
 
-  constructor(network: NetworkInfo<typeof ChainFamily.Stellar>, ctx?: ChainContext) {
+  protected readonly client: SorobanClient
+
+  constructor(
+    client: SorobanClient,
+    network: NetworkInfo<typeof ChainFamily.Stellar>,
+    ctx?: ChainContext,
+  ) {
     super(network, ctx)
+    this.client = client
+    this.typeAndVersion = memoize(this.typeAndVersion.bind(this))
+    this.getOnRampForRouter = memoize(this.getOnRampForRouter.bind(this))
+    this.getOffRampsForRouter = memoize(this.getOffRampsForRouter.bind(this))
+    this.getOnRampConfig = memoize(this.getOnRampConfig.bind(this))
+    this.getOffRampConfig = memoize(this.getOffRampConfig.bind(this))
   }
 
-  static async fromUrl(_url: string, _ctx?: ChainContext): Promise<StellarChain> {
-    throw new CCIPNotImplementedError('StellarChain.fromUrl')
+  // D2: the RPC's passphrase pins the chain id; it must resolve to a registered network
+  static async fromUrl(url: string, ctx?: ChainContext): Promise<StellarChain> {
+    const client = await SorobanClient.fromUrl(url)
+    const network = networkInfo(client.chainId) as NetworkInfo<typeof ChainFamily.Stellar>
+    return new this(client, network, ctx)
   }
 
   static decodeMessage(_log: Pick<ChainLog, 'data'>): CCIPMessage | undefined {
@@ -115,33 +143,107 @@ export class StellarChain extends Chain<typeof ChainFamily.Stellar> {
   }
 
   async typeAndVersion(
-    _address: string,
+    address: string,
   ): Promise<[type: string, version: string, typeAndVersion: string, suffix?: string]> {
-    throw new CCIPNotImplementedError('StellarChain.typeAndVersion')
+    // lenient parse: current contracts report e.g. "Router-dev 2.0.0" (suffix being removed)
+    return parseTypeAndVersion(stringFromScVal(await this.client.view(address, 'type_and_version')))
   }
 
   async getOnRampConfig(
-    _onRamp: string,
-    _destChainSelector: bigint,
+    onRamp: string,
+    destChainSelector: bigint,
     _opts?: { version?: CCIPVersion },
-  ): Promise<OnRampConfig> {
-    throw new CCIPNotImplementedError('StellarChain.getOnRampConfig')
+  ): Promise<StellarOnRampConfig> {
+    const [dynamic, dest, [, , typeAndVersion]] = await Promise.all([
+      this.client.view(onRamp, 'get_dynamic_config').then(mapToObject),
+      this.client
+        .view(onRamp, 'get_dest_chain_config', u64ToScVal(destChainSelector))
+        .then(mapToObject),
+      this.typeAndVersion(onRamp),
+    ])
+    const feeQuoter = addressFromScVal(dynamic.fee_quoter!)
+    const [fqStatic, fqDest, [, , fqTypeAndVersion]] = await Promise.all([
+      this.client.view(feeQuoter, 'get_static_config').then(mapToObject),
+      this.client
+        .view(feeQuoter, 'get_dest_chain_config', u64ToScVal(destChainSelector))
+        .then(mapToObject),
+      this.typeAndVersion(feeQuoter),
+    ])
+    const destFamily = networkInfo(destChainSelector).family
+    return {
+      typeAndVersion,
+      destChainSelector,
+      router: addressFromScVal(dest.router!),
+      feeQuoter,
+      feeAggregator: addressFromScVal(dynamic.fee_aggregator!),
+      addressBytesLength: u32FromScVal(dest.address_bytes_length!),
+      tokenReceiverAllowed: boolFromScVal(dest.token_receiver_allowed!),
+      messageNetworkFeeUsdCents: u32FromScVal(dest.message_network_fee_usd_cents!),
+      tokenNetworkFeeUsdCents: u32FromScVal(dest.token_network_fee_usd_cents!),
+      baseExecutionGasCost: u32FromScVal(dest.base_execution_gas_cost!),
+      executionFeeUsdCents: u32FromScVal(dest.execution_fee_usd_cents!),
+      defaultExecutor: addressFromScVal(dest.default_executor!),
+      laneMandatedCCVs: vecFromScVal(dest.lane_mandated_ccvs!).map(addressFromScVal),
+      defaultCCVs: vecFromScVal(dest.default_ccvs!).map(addressFromScVal),
+      offRamp: decodeAddress(bytesFromScVal(dest.off_ramp!), destFamily),
+      feeQuoterConfig: {
+        maxFeeJuelsPerMsg: i128FromScVal(fqStatic.max_fee_juels_per_msg!),
+        linkToken: addressFromScVal(fqStatic.link_token!),
+        isEnabled: boolFromScVal(fqDest.is_enabled!),
+        maxDataBytes: u32FromScVal(fqDest.max_data_bytes!),
+        maxPerMsgGasLimit: u32FromScVal(fqDest.max_per_msg_gas_limit!),
+        destGasOverhead: u32FromScVal(fqDest.dest_gas_overhead!),
+        destGasPerPayloadByte: u32FromScVal(fqDest.dest_gas_per_payload_byte!),
+        defaultTokenFeeUsd: u32FromScVal(fqDest.default_token_fee_usd!),
+        defaultTokenDestGas: u32FromScVal(fqDest.default_token_dest_gas!),
+        defaultTxGasLimit: u32FromScVal(fqDest.default_tx_gas_limit!),
+        networkFeeUsdCents: u32FromScVal(fqDest.network_fee_usd_cents!),
+        linkPremiumPercent: u32FromScVal(fqDest.link_premium_percent!),
+        typeAndVersion: fqTypeAndVersion,
+      },
+    }
   }
 
-  async getOffRampConfig(_offRamp: string, _sourceChainSelector: bigint): Promise<OffRampConfig> {
-    throw new CCIPNotImplementedError('StellarChain.getOffRampConfig')
+  async getOffRampConfig(
+    offRamp: string,
+    sourceChainSelector: bigint,
+  ): Promise<StellarOffRampConfig> {
+    const [source, [, , typeAndVersion]] = await Promise.all([
+      this.client
+        .view(offRamp, 'get_source_chain_config', u64ToScVal(sourceChainSelector))
+        .then(mapToObject),
+      this.typeAndVersion(offRamp),
+    ])
+    const sourceFamily = networkInfo(sourceChainSelector).family
+    return {
+      typeAndVersion,
+      sourceChainSelector,
+      router: addressFromScVal(source.router!),
+      isEnabled: boolFromScVal(source.is_enabled!),
+      onRamps: vecFromScVal(source.on_ramps!).map((b) =>
+        decodeAddress(bytesFromScVal(b), sourceFamily),
+      ),
+      defaultCCVs: vecFromScVal(source.default_ccvs!).map(addressFromScVal),
+      laneMandatedCCVs: vecFromScVal(source.lane_mandated_ccvs!).map(addressFromScVal),
+    }
   }
 
   async getNativeTokenForRouter(_router: string): Promise<string> {
     throw new CCIPNotImplementedError('StellarChain.getNativeTokenForRouter')
   }
 
-  async getOffRampsForRouter(_router: string, _sourceChainSelector: bigint): Promise<string[]> {
-    throw new CCIPNotImplementedError('StellarChain.getOffRampsForRouter')
+  async getOffRampsForRouter(router: string, sourceChainSelector: bigint): Promise<string[]> {
+    const entries = vecFromScVal(await this.client.view(router, 'get_offramps'))
+    return entries
+      .map(mapToObject)
+      .filter((e) => u64FromScVal(e.source_chain_selector!) === sourceChainSelector)
+      .map((e) => addressFromScVal(e.offramp!))
   }
 
-  async getOnRampForRouter(_router: string, _destChainSelector: bigint): Promise<string> {
-    throw new CCIPNotImplementedError('StellarChain.getOnRampForRouter')
+  async getOnRampForRouter(router: string, destChainSelector: bigint): Promise<string> {
+    return addressFromScVal(
+      await this.client.view(router, 'get_onramp', u64ToScVal(destChainSelector)),
+    )
   }
 
   async getTokenInfo(_token: string): Promise<TokenInfo> {

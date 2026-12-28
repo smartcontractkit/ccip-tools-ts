@@ -6,7 +6,7 @@ import { getAddress as toEvmAddress, hexlify } from 'ethers'
 // shared/codec.ts imports it for every family, and @stellar/stellar-sdk must stay out of it.
 
 const BASE32_ALPHABET = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ234567'
-const BASE32_REV = new Map([...BASE32_ALPHABET].map((c, i) => [c, i]))
+const BASE32_REV = new Map(BASE32_ALPHABET.split('').map((c, i) => [c, i] as const))
 
 export const STRKEY_ASCII_LENGTH = 56
 const STRKEY_DECODED_LENGTH = 35 // 1 version + 32 payload + 2 crc
