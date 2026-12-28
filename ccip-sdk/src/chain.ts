@@ -63,6 +63,7 @@ import {
 } from './requests.ts'
 import { DEFAULT_GAS_LIMIT } from './shared/constants.ts'
 import type { UnsignedSolanaTx } from './solana/types.ts'
+import type { UnsignedStellarTx } from './stellar/types.ts'
 import type { UnsignedSuiTx } from './sui/types.ts'
 import type { UnsignedTONTx } from './ton/types.ts'
 import {
@@ -988,6 +989,7 @@ export type UnsignedTx = {
   [ChainFamily.TON]: UnsignedTONTx
   [ChainFamily.Sui]: UnsignedSuiTx
   [ChainFamily.Canton]: UnsignedCantonTx
+  [ChainFamily.Stellar]: UnsignedStellarTx
   [ChainFamily.Unknown]: never
 }
 

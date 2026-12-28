@@ -11,6 +11,7 @@ import type { ChainStatic } from './chain.ts'
 import { EVMChain } from './evm/index.ts'
 import { ChainFamily } from './networks.ts'
 import { SolanaChain } from './solana/index.ts'
+import { StellarChain } from './stellar/index.ts'
 import { SuiChain } from './sui/index.ts'
 import { supportedChains } from './supported-chains.ts'
 import { TONChain } from './ton/index.ts'
@@ -26,6 +27,7 @@ export const allSupportedChains = {
   [ChainFamily.Sui]: SuiChain,
   [ChainFamily.TON]: TONChain,
   [ChainFamily.Canton]: CantonChain,
+  [ChainFamily.Stellar]: StellarChain,
 }
 
 // a top-level statement, so bundlers keep every class even for a side-effect-only import; `??=`

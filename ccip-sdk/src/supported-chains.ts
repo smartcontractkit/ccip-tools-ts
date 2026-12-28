@@ -22,6 +22,7 @@ const CLASS_NAMES: Partial<Record<string, string>> = {
   SUI: 'SuiChain',
   TON: 'TONChain',
   CANTON: 'CantonChain',
+  STELLAR: 'StellarChain',
 }
 
 /**

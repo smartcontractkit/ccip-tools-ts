@@ -11,6 +11,7 @@ export const ChainFamily = {
   Sui: 'SUI',
   TON: 'TON',
   Canton: 'CANTON',
+  Stellar: 'STELLAR',
   Unknown: 'UNKNOWN',
 } as const
 /** Type representing one of the supported chain families. */
@@ -31,7 +32,7 @@ type ChainFamilyWithId<F extends ChainFamily> = F extends
   | typeof ChainFamily.EVM
   | typeof ChainFamily.TON
   ? { readonly family: F; readonly chainId: number }
-  : F extends typeof ChainFamily.Solana | typeof ChainFamily.Canton
+  : F extends typeof ChainFamily.Solana | typeof ChainFamily.Canton | typeof ChainFamily.Stellar
     ? { readonly family: F; readonly chainId: string }
     : F extends typeof ChainFamily.Aptos | typeof ChainFamily.Sui
       ? { readonly family: F; readonly chainId: `${Lowercase<F>}:${number}` }

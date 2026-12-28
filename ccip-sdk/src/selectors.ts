@@ -1991,6 +1991,35 @@ const SELECTORS: Selectors = {
     family: 'CANTON',
   },
   // end:generate
+
+  // generate:
+  // fetch('https://github.com/smartcontractkit/chain-selectors/raw/main/selectors_stellar.yml')
+  //   .then((res) => res.text())
+  //   .then((body) => require('yaml').parse(body, { intAsBigInt: true }).selectors)
+  //   .then((obj) => Object.fromEntries(Object.entries(obj).map(([k, v]) => {
+  //     if (!v.network_type) throw new Error(`Missing network_type for Stellar chain ${k}`)
+  //     return [k, { selector: v.selector, name: v.name, network_type: v.network_type.toUpperCase(), family: 'STELLAR' }]
+  //   })))
+  //   .then((obj) => [...require('util').inspect(obj).split('\n').slice(1, -1), ','])
+  baefd734b8d3e48472cff83912375fedbc7573701912fe308af730180f97d74a: {
+    selector: 17301180955411967724n,
+    name: 'stellar-localnet',
+    network_type: 'TESTNET',
+    family: 'STELLAR',
+  },
+  cee0302d59844d32bdca915c8203dd44b33fbb7edc19051ea37abedf28ecd472: {
+    selector: 4894814558906953166n,
+    name: 'stellar-testnet',
+    network_type: 'TESTNET',
+    family: 'STELLAR',
+  },
+  '7ac33997544e3175d266bd022439b22cdb16508c01163f26e5cb2a3e1045a979': {
+    selector: 17783245649066640917n,
+    name: 'stellar-mainnet',
+    network_type: 'MAINNET',
+    family: 'STELLAR',
+  },
+  // end:generate
 }
 
 export default SELECTORS

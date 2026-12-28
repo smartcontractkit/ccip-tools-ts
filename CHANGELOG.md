@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+- SDK: add the Stellar chain family scaffolding (CCIP 2.0 only): `ChainFamily.Stellar`, the stellar-localnet/testnet/mainnet selectors (keyed by the sha256-of-passphrase network id), `UnsignedStellarTx`, a `CCIPStellarTxFailedError`, and a Stellar arm in `CCIPExtraArgsInvalidError`. `StellarChain` registers like every family but its methods are stubs that throw `CCIPNotImplementedError`; the codecs, client and send/execute land in later releases
+
 ## [1.19.0] - 2026-12-14
 
 - SDK (EVM): `getLaneFeatures` reads `getAllowedFinalityConfig` from the lane's CCVs and default executor, and intersects them with the token pool's finality: safe stays allowed only when all allow it, and a zero depth on any side disables non-zero depths
