@@ -1,4 +1,5 @@
-import type { BytesLike } from 'ethers'
+import { type Address, scValToNative, xdr } from '@stellar/stellar-sdk'
+import { type BytesLike, keccak256 } from 'ethers'
 import { memoize } from 'micro-memoize'
 
 import {
@@ -18,11 +19,14 @@ import {
 } from '../chain.ts'
 import {
   CCIPDataFormatUnsupportedError,
+  CCIPLogsRequiresStartError,
   CCIPNotImplementedError,
   CCIPVersionUnsupportedError,
 } from '../errors/index.ts'
+import type { CCIPMessage_V2_0 } from '../evm/messages.ts'
 import type { ExtraArgs } from '../extra-args.ts'
 import type { LeafHasher } from '../hasher/common.ts'
+import { decodeMessageV1 } from '../messages.ts'
 import { type NetworkInfo, ChainFamily, networkInfo } from '../networks.ts'
 import { getAddressBytes } from '../shared/codec.ts'
 import { supportedChains } from '../supported-chains.ts'
@@ -34,13 +38,21 @@ import {
   type ChainTransaction,
   type CommitReport,
   type ExecutionReceipt,
+  type ExecutionState,
   type Lane,
   type LeanNumbers,
   type WithLogger,
   CCIPVersion,
 } from '../types.ts'
-import { decodeAddress, parseTypeAndVersion } from '../utils.ts'
+import { decodeAddress, parseTypeAndVersion, sleep } from '../utils.ts'
 import { SorobanClient } from './client.ts'
+import {
+  OFFRAMP_EXEC_STATE_CHANGED_TOPIC,
+  ONRAMP_CCIP_MESSAGE_SENT_TOPIC,
+  parseCCIPMessageSentEvent,
+  parseExecStateChangedEvent,
+  renderContractId,
+} from './events.ts'
 import {
   addressFromScVal,
   boolFromScVal,
@@ -53,7 +65,7 @@ import {
   u64ToScVal,
   vecFromScVal,
 } from './scval.ts'
-import { isStrkey, renderStellarAddress } from './strkey.ts'
+import { encodeAccountStrkey, isStrkey, renderStellarAddress } from './strkey.ts'
 import type { StellarOffRampConfig, StellarOnRampConfig, UnsignedStellarTx } from './types.ts'
 
 /**
@@ -83,6 +95,7 @@ export class StellarChain extends Chain<typeof ChainFamily.Stellar> {
     this.getOffRampsForRouter = memoize(this.getOffRampsForRouter.bind(this))
     this.getOnRampConfig = memoize(this.getOnRampConfig.bind(this))
     this.getOffRampConfig = memoize(this.getOffRampConfig.bind(this))
+    this.getTokenInfo = memoize(this.getTokenInfo.bind(this))
   }
 
   // D2: the RPC's passphrase pins the chain id; it must resolve to a registered network
@@ -92,8 +105,30 @@ export class StellarChain extends Chain<typeof ChainFamily.Stellar> {
     return new this(client, network, ctx)
   }
 
-  static decodeMessage(_log: Pick<ChainLog, 'data'>): CCIPMessage | undefined {
-    return undefined
+  static decodeMessage(log: Pick<ChainLog, 'data' | 'topics'>): CCIPMessage | undefined {
+    if (log.topics[0] !== ONRAMP_CCIP_MESSAGE_SENT_TOPIC || typeof log.data !== 'string')
+      return undefined
+    try {
+      const event = parseCCIPMessageSentEvent(xdr.ScVal.fromXDR(log.data, 'base64'))
+      const encodedMessage = '0x' + event.encodedMessage
+      // the shared MessageV1 codec renders the wire's XDR address fields via the width table;
+      // V2_0 shape: messageNumber → sequenceNumber, tokenTransfer → tokenAmounts
+      const { tokenTransfer, ...rest } = decodeMessageV1(encodedMessage)
+      return {
+        ...rest,
+        messageId: keccak256(encodedMessage),
+        sequenceNumber: rest.messageNumber,
+        tokenAmounts: tokenTransfer,
+        encodedMessage,
+        feeToken: event.feeToken,
+        // the total fee pulled by the Router is the sum of the per-verifier receipts
+        feeTokenAmount: event.receipts.reduce((sum, r) => sum + r.feeTokenAmount, 0n),
+        verifierBlobs: event.verifierBlobs,
+        receipts: event.receipts,
+      } as unknown as CCIPMessage_V2_0
+    } catch {
+      return undefined
+    }
   }
 
   static decodeExtraArgs(_extraArgs: BytesLike): undefined {
@@ -108,8 +143,22 @@ export class StellarChain extends Chain<typeof ChainFamily.Stellar> {
     return undefined
   }
 
-  static decodeReceipt(_log: Pick<ChainLog, 'data'>): ExecutionReceipt | undefined {
-    return undefined
+  static decodeReceipt(log: Pick<ChainLog, 'data' | 'topics'>): ExecutionReceipt | undefined {
+    if (log.topics[0] !== OFFRAMP_EXEC_STATE_CHANGED_TOPIC || typeof log.data !== 'string')
+      return undefined
+    try {
+      const event = parseExecStateChangedEvent(xdr.ScVal.fromXDR(log.data, 'base64'))
+      return {
+        messageId: '0x' + event.messageId,
+        sequenceNumber: event.sequenceNumber,
+        state: event.state as ExecutionState,
+        sourceChainSelector: event.sourceChainSelector,
+        messageHash: '0x' + event.messageId,
+        ...(event.returnData && { returnData: '0x' + event.returnData }),
+      }
+    } catch {
+      return undefined
+    }
   }
 
   static getAddress(bytes: BytesLike): string {
@@ -134,16 +183,123 @@ export class StellarChain extends Chain<typeof ChainFamily.Stellar> {
     return true
   }
 
-  async getBlockInfo(_block: number | bigint | 'finalized' | 'latest'): Promise<BlockInfo> {
-    throw new CCIPNotImplementedError('StellarChain.getBlockInfo')
+  async getBlockInfo(block: number | bigint | 'finalized' | 'latest'): Promise<BlockInfo> {
+    // ledgers finalize on close: latest == finalized; no getLedger RPC for numeric blocks
+    if (typeof block !== 'string')
+      throw new CCIPNotImplementedError('StellarChain.getBlockInfo: numeric block')
+    return this.client.getLatestLedger()
   }
 
-  async getTransaction(_hash: string): Promise<ChainTransaction> {
-    throw new CCIPNotImplementedError('StellarChain.getTransaction')
+  async getTransaction(hash: string): Promise<ChainTransaction> {
+    const tx = await this.client.getTransaction(hash)
+    const logs: ChainLog[] = []
+    const meta = tx.resultMetaXdr as unknown as {
+      v4?: { operations?: { events?: unknown[] }[] }
+    }
+    let index = 0
+    for (const op of meta.v4?.operations ?? [])
+      for (const ev of (op.events ?? []) as {
+        contractId?: Parameters<typeof Address.fromScAddress>[0]
+        body?: { v0?: { topics: xdr.ScVal[]; data: xdr.ScVal } }
+      }[]) {
+        if (!ev.body?.v0) continue
+        logs.push({
+          address: renderContractId(ev.contractId),
+          topics: ev.body.v0.topics.map((t) => String(scValToNative(t))),
+          data: ev.body.v0.data.toXDR('base64'),
+          blockNumber: tx.ledger,
+          blockTimestamp: tx.createdAt,
+          transactionHash: tx.txHash,
+          index: index++,
+        })
+      }
+    // envelope source account → the sender's account strkey (MuxedAccountEd25519 arm)
+    const sourceAccount = (
+      tx.envelopeXdr as { v1?: { tx?: { sourceAccount?: { ed25519?: { value: Uint8Array } } } } }
+    ).v1?.tx?.sourceAccount
+    return {
+      hash: tx.txHash,
+      logs,
+      blockNumber: tx.ledger,
+      timestamp: tx.createdAt,
+      from: sourceAccount?.ed25519?.value
+        ? encodeAccountStrkey(sourceAccount.ed25519.value)
+        : renderContractId(sourceAccount),
+    }
   }
 
-  getLogs(_opts: LeanNumbers<LogFilter>): AsyncIterableIterator<ChainLog> {
-    throw new CCIPNotImplementedError('StellarChain.getLogs')
+  async *getLogs(opts: LeanNumbers<LogFilter>): AsyncIterableIterator<ChainLog> {
+    const { address, topics } = opts
+    let startLedger = opts.startBlock != null ? Number(opts.startBlock) : undefined
+    if (opts.since?.blockNumber != null)
+      startLedger =
+        startLedger == null
+          ? Number(opts.since.blockNumber)
+          : Math.max(startLedger, Number(opts.since.blockNumber))
+    if (startLedger == null && opts.startTime != null) {
+      // ledgers close every ~5s: estimate the start ledger back from the latest close time
+      const latest = await this.client.getLatestLedger()
+      startLedger = Math.max(
+        1,
+        latest.number - Math.ceil((latest.timestamp - Number(opts.startTime)) / 5),
+      )
+    }
+    if (startLedger == null) throw new CCIPLogsRequiresStartError()
+    let endLedger =
+      opts.endBlock != null ? Number(opts.endBlock) : (await this.client.getLatestLedger()).number
+    // the base and requests.ts pass generic topic names; map them to the family topics
+    const mapTopic = (t: string): string[] =>
+      t === 'ExecutionStateChanged'
+        ? [OFFRAMP_EXEC_STATE_CHANGED_TOPIC]
+        : t === 'CCIPMessageSent'
+          ? [ONRAMP_CCIP_MESSAGE_SENT_TOPIC]
+          : t === 'CCIPSendRequested'
+            ? [] // 1.6 EVM-only
+            : [t]
+    const topicSymbols = (topics ?? []).flatMap((t) =>
+      t == null ? [] : Array.isArray(t) ? t.flatMap(mapTopic) : mapTopic(t),
+    )
+    const cancel$ = opts.watch instanceof Promise ? opts.watch : undefined
+    for (;;) {
+      for await (const ev of this.client.getEventsInRange({
+        startLedger,
+        endLedger,
+        contractIds: address ? [address] : undefined,
+        topicSymbols: topicSymbols.length ? topicSymbols : undefined,
+      })) {
+        if (
+          opts.since?.blockNumber != null &&
+          ev.ledger === Number(opts.since.blockNumber) &&
+          opts.since.index != null &&
+          ev.index <= Number(opts.since.index)
+        )
+          continue
+        yield {
+          address: ev.contractId,
+          topics: ev.topics,
+          data: ev.valueXdr,
+          blockNumber: ev.ledger,
+          // ledgerCloseTime arrives as an ISO string on the RPC, seconds-since-epoch in fixtures
+          blockTimestamp: ev.ledgerCloseTime
+            ? Math.floor(
+                (Number.isNaN(Number(ev.ledgerCloseTime))
+                  ? Date.parse(ev.ledgerCloseTime)
+                  : Number(ev.ledgerCloseTime) * 1000) / 1000,
+              )
+            : 0,
+          transactionHash: ev.txHash,
+          index: ev.index,
+        }
+      }
+      if (!opts.watch || this.abort.aborted) return
+      const wake = await Promise.race([
+        sleep(5_000).then(() => 'tick' as const),
+        ...(cancel$ ? [cancel$.then(() => 'cancel' as const)] : []),
+      ])
+      if (wake === 'cancel') return
+      startLedger = endLedger + 1
+      endLedger = (await this.client.getLatestLedger()).number
+    }
   }
 
   async typeAndVersion(
@@ -259,8 +415,17 @@ export class StellarChain extends Chain<typeof ChainFamily.Stellar> {
     )
   }
 
-  async getTokenInfo(_token: string): Promise<TokenInfo> {
-    throw new CCIPNotImplementedError('StellarChain.getTokenInfo')
+  async getTokenInfo(token: string): Promise<TokenInfo> {
+    // SEP-41 metadata views; name is best-effort (EVM parity for view-less tokens)
+    const [symbol, decimals, name] = await Promise.all([
+      this.client.view(token, 'symbol').then(stringFromScVal),
+      this.client.view(token, 'decimals').then(u32FromScVal),
+      this.client
+        .view(token, 'name')
+        .then(stringFromScVal)
+        .catch(() => undefined),
+    ])
+    return { symbol, decimals, ...(name && { name }) }
   }
 
   async getBalance(_opts: GetBalanceOpts): Promise<bigint> {

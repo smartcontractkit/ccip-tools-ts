@@ -1,4 +1,11 @@
-import { type xdr, Account, Contract, TransactionBuilder, rpc } from '@stellar/stellar-sdk'
+import {
+  Account,
+  Contract,
+  TransactionBuilder,
+  rpc,
+  scValToNative,
+  xdr,
+} from '@stellar/stellar-sdk'
 import { sha256, toUtf8Bytes } from 'ethers'
 
 import type { BlockInfo } from '../chain.ts'
@@ -7,6 +14,7 @@ import {
   CCIPStellarViewFailedError,
   CCIPTransactionNotFoundError,
 } from '../errors/index.ts'
+import { renderContractId } from './events.ts'
 
 // Null-key source account; Soroban simulation does not validate the tx source.
 const DUMMY_SOURCE = 'GAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAWHF'
@@ -59,7 +67,7 @@ export class SorobanClient {
     return { number: sequence, timestamp: Number(closeTime) }
   }
 
-  async getTransaction(hash: string): Promise<rpc.Api.GetTransactionResponse> {
+  async getTransaction(hash: string): Promise<rpc.Api.GetSuccessfulTransactionResponse> {
     const tx = await this.server.getTransaction(hash)
     switch (tx.status) {
       case rpc.Api.GetTransactionStatus.SUCCESS:
@@ -70,4 +78,66 @@ export class SorobanClient {
         throw new CCIPTransactionNotFoundError(hash)
     }
   }
+
+  // Bounded ≤10k-ledger windows: on the public RPC a wide getEvents range silently returns
+  // an empty first page even when matches exist mid-range (observed 2026-12-18).
+  async *getEventsInRange({
+    startLedger,
+    endLedger,
+    contractIds,
+    topicSymbols,
+  }: {
+    startLedger: number
+    endLedger: number
+    contractIds?: string[]
+    topicSymbols?: string[]
+  }): AsyncIterableIterator<StellarContractEvent> {
+    const topics = topicSymbols?.length
+      ? [[...topicSymbols.map((s) => xdr.ScVal.scvSymbol(s).toXDR('base64'))]]
+      : undefined
+    const seen = new Set<string>()
+    for (let start = startLedger; start <= endLedger; start += EVENT_WINDOW) {
+      const end = Math.min(endLedger, start + EVENT_WINDOW - 1)
+      let cursor: string | undefined
+      do {
+        const page = await this.server.getEvents({
+          ...(cursor ? { cursor } : { startLedger: start, endLedger: end + 1 }),
+          filters: [
+            { type: 'contract', ...(contractIds && { contractIds }), ...(topics && { topics }) },
+          ],
+          limit: EVENT_PAGE_LIMIT,
+        })
+        for (const ev of page.events) {
+          if (seen.has(ev.id)) continue
+          seen.add(ev.id)
+          yield {
+            id: ev.id,
+            ledger: ev.ledger,
+            ledgerCloseTime:
+              (ev as unknown as { ledgerClosedAt?: string }).ledgerClosedAt ?? undefined,
+            contractId: renderContractId(ev.contractId),
+            topics: ev.topic.map((t) => String(scValToNative(t))),
+            valueXdr: ev.value.toXDR('base64'),
+            txHash: ev.txHash,
+            index: Number(ev.id.split('-')[1]),
+          }
+        }
+        cursor = page.events.length >= EVENT_PAGE_LIMIT ? page.cursor : undefined
+      } while (cursor)
+    }
+  }
+}
+
+const EVENT_WINDOW = 10_000
+const EVENT_PAGE_LIMIT = 100
+
+export type StellarContractEvent = {
+  id: string
+  ledger: number
+  ledgerCloseTime: string | undefined
+  contractId: string
+  topics: string[]
+  valueXdr: string
+  txHash: string
+  index: number
 }
