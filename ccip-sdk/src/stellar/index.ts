@@ -106,7 +106,7 @@ export class StellarChain extends Chain<typeof ChainFamily.Stellar> {
   }
 
   static decodeMessage(log: Pick<ChainLog, 'data' | 'topics'>): CCIPMessage | undefined {
-    if (log.topics?.[0] !== ONRAMP_CCIP_MESSAGE_SENT_TOPIC || typeof log.data !== 'string')
+    if (log.topics[0] !== ONRAMP_CCIP_MESSAGE_SENT_TOPIC || typeof log.data !== 'string')
       return undefined
     try {
       const event = parseCCIPMessageSentEvent(xdr.ScVal.fromXDR(log.data, 'base64'))
@@ -144,7 +144,7 @@ export class StellarChain extends Chain<typeof ChainFamily.Stellar> {
   }
 
   static decodeReceipt(log: Pick<ChainLog, 'data' | 'topics'>): ExecutionReceipt | undefined {
-    if (log.topics?.[0] !== OFFRAMP_EXEC_STATE_CHANGED_TOPIC || typeof log.data !== 'string')
+    if (log.topics[0] !== OFFRAMP_EXEC_STATE_CHANGED_TOPIC || typeof log.data !== 'string')
       return undefined
     try {
       const event = parseExecStateChangedEvent(xdr.ScVal.fromXDR(log.data, 'base64'))
@@ -224,19 +224,19 @@ export class StellarChain extends Chain<typeof ChainFamily.Stellar> {
       timestamp: tx.createdAt,
       from: sourceAccount?.ed25519?.value
         ? encodeAccountStrkey(sourceAccount.ed25519.value)
-        : String(sourceAccount ?? ''),
+        : renderContractId(sourceAccount),
     }
   }
 
   async *getLogs(opts: LeanNumbers<LogFilter>): AsyncIterableIterator<ChainLog> {
-    const { address, topics } = opts ?? {}
-    let startLedger = opts?.startBlock != null ? Number(opts.startBlock) : undefined
-    if (opts?.since?.blockNumber != null)
+    const { address, topics } = opts
+    let startLedger = opts.startBlock != null ? Number(opts.startBlock) : undefined
+    if (opts.since?.blockNumber != null)
       startLedger =
         startLedger == null
           ? Number(opts.since.blockNumber)
           : Math.max(startLedger, Number(opts.since.blockNumber))
-    if (startLedger == null && opts?.startTime != null) {
+    if (startLedger == null && opts.startTime != null) {
       // ledgers close every ~5s: estimate the start ledger back from the latest close time
       const latest = await this.client.getLatestLedger()
       startLedger = Math.max(
@@ -246,7 +246,7 @@ export class StellarChain extends Chain<typeof ChainFamily.Stellar> {
     }
     if (startLedger == null) throw new CCIPLogsRequiresStartError()
     let endLedger =
-      opts?.endBlock != null ? Number(opts.endBlock) : (await this.client.getLatestLedger()).number
+      opts.endBlock != null ? Number(opts.endBlock) : (await this.client.getLatestLedger()).number
     // the base and requests.ts pass generic topic names; map them to the family topics
     const mapTopic = (t: string): string[] =>
       t === 'ExecutionStateChanged'
@@ -259,10 +259,8 @@ export class StellarChain extends Chain<typeof ChainFamily.Stellar> {
     const topicSymbols = (topics ?? []).flatMap((t) =>
       t == null ? [] : Array.isArray(t) ? t.flatMap(mapTopic) : mapTopic(t),
     )
-    let cancelled = false
-    const cancel$ = opts?.watch instanceof Promise ? opts.watch : undefined
-    cancel$?.then(() => (cancelled = true))
-    while (!cancelled) {
+    const cancel$ = opts.watch instanceof Promise ? opts.watch : undefined
+    for (;;) {
       for await (const ev of this.client.getEventsInRange({
         startLedger,
         endLedger,
@@ -270,7 +268,7 @@ export class StellarChain extends Chain<typeof ChainFamily.Stellar> {
         topicSymbols: topicSymbols.length ? topicSymbols : undefined,
       })) {
         if (
-          opts?.since?.blockNumber != null &&
+          opts.since?.blockNumber != null &&
           ev.ledger === Number(opts.since.blockNumber) &&
           opts.since.index != null &&
           ev.index <= Number(opts.since.index)
@@ -293,9 +291,12 @@ export class StellarChain extends Chain<typeof ChainFamily.Stellar> {
           index: ev.index,
         }
       }
-      if (!opts?.watch || this.abort?.aborted) return
-      if (cancel$) await Promise.race([sleep(5_000), cancel$])
-      else await sleep(5_000)
+      if (!opts.watch || this.abort.aborted) return
+      const wake = await Promise.race([
+        sleep(5_000).then(() => 'tick' as const),
+        ...(cancel$ ? [cancel$.then(() => 'cancel' as const)] : []),
+      ])
+      if (wake === 'cancel') return
       startLedger = endLedger + 1
       endLedger = (await this.client.getLatestLedger()).number
     }

@@ -27,7 +27,7 @@ export const OFFRAMP_EXEC_STATE_CHANGED_TOPIC = 'offramp_2_0_ExecStateChanged'
 export function renderContractId(c: unknown): string {
   if (!c) return ''
   if (typeof c === 'string') return c
-  const s = String(c)
+  const s = (c as { toString(): string }).toString()
   if (isContractStrkey(s) || isAccountStrkey(s)) return s
   if (/^[0-9a-f]{64}$/i.test(s)) return encodeContractStrkey(new Uint8Array(Buffer.from(s, 'hex')))
   const id = (c as { _id?: Record<string, number> })._id
